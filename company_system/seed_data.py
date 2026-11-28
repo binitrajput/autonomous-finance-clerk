@@ -16,6 +16,10 @@ def seed_database(db_path: str) -> None:
         ('Initech Solutions', 'TAX-IN-2024-003', 'accounts@initech.io', 'NET30', 'active'),
         ('Umbrella Industries', 'TAX-UI-2024-004', 'finance@umbrella.com', 'NET60', 'suspended'),
         ('Wayne Enterprises', 'TAX-WE-2024-005', 'ap@wayne.com', 'NET30', 'active'),
+        ('Tata Consultancy Services Ltd.', 'TAX-TCS-27AAACT', 'billing@tcs.com', 'NET30', 'active'),
+        ('Mahindra Logistics Ltd.', 'TAX-MLL-27AABCM', 'ar@mahindralogistics.com', 'NET45', 'active'),
+        ('Raymond Limited', 'TAX-RAY-27AAACR', 'invoices@raymond.in', 'NET30', 'active'),
+        ('Blue Dart Express Ltd.', 'TAX-BDE-27AAACB', 'accounts@bluedart.com', 'NET30', 'suspended'),
     ]
     cursor.executemany(
         "INSERT OR IGNORE INTO vendors (name, tax_id, email, payment_terms, status) VALUES (?, ?, ?, ?, ?)",
@@ -29,6 +33,10 @@ def seed_database(db_path: str) -> None:
         ('PO-2024-003', 3, 'Software license renewal', 3500.00, 'open'),
         ('PO-2024-004', 1, 'Emergency parts order', 800.00, 'open'),
         ('PO-2024-005', 5, 'Security consulting engagement', 15000.00, 'open'),
+        ('PO-2026-101', 6, 'Enterprise Cloud Migration & Support', 6500.00, 'open'),
+        ('PO-2026-102', 7, 'Q4 Regional Fleet & Freight', 2400.00, 'open'),
+        ('PO-2026-103', 8, 'Corporate Uniforms & Merchandising', 4800.00, 'open'),
+        ('PO-2026-104', 9, 'Priority Air Freight', 1200.00, 'open'),
     ]
     cursor.executemany(
         "INSERT OR IGNORE INTO purchase_orders (po_number, vendor_id, description, approved_amount, status) VALUES (?, ?, ?, ?, ?)",

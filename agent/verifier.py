@@ -73,8 +73,10 @@ class OutcomeVerifier:
         aborted = next((s for s in reversed(memory.steps) if (
             (s.tool == "check_duplicate" and s.result.get("is_duplicate"))
             or (s.tool == "read_invoice" and s.result.get("is_malformed"))
+            or (s.tool == "read_invoice" and s.result.get("success") and s.result.get("needs_review"))
             or (s.tool == "read_invoice" and s.result.get("blocked"))
             or (s.tool == "request_user_approval" and not s.result.get("approved"))
+            or (s.tool == "insert_ledger_entry" and not s.result.get("success"))
         )), None)
         if aborted:
             return {

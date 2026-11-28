@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: autonomous-finance-clerk
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: MODEL_NAME
+        value: gemini/gemini-3.8-flash
+      - key: APPROVAL_THRESHOLD
+        value: "1000.00"
+      - key: GEMINI_API_KEY
+        sync: false

@@ -1,20 +1,35 @@
 """Streamlit Web Application for the Autonomous AI Finance Clerk."""
 
 import streamlit as st
+
+# Must be the first Streamlit command on the page.
+st.set_page_config(
+    page_title="Autonomous AI Task Worker — Finance Clerk",
+    page_icon="🤖",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
 import pandas as pd
 import sqlite3
 import os
 import json
+from pathlib import Path
 
 # Streamlit Community Cloud stores credentials in st.secrets. Expose supported
 # values to the existing environment-based configuration before importing it.
-try:
-    for secret_key in ("MODEL_NAME", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
-        if not os.getenv(secret_key) and st.secrets.get(secret_key):
-            os.environ[secret_key] = str(st.secrets[secret_key])
-except Exception:
-    # Local runs may not have a Streamlit secrets file configured.
-    pass
+secret_files = (
+    Path.home() / ".streamlit" / "secrets.toml",
+    Path(__file__).parent / ".streamlit" / "secrets.toml",
+)
+if any(path.is_file() for path in secret_files):
+    try:
+        for secret_key in ("MODEL_NAME", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+            if not os.getenv(secret_key) and st.secrets.get(secret_key):
+                os.environ[secret_key] = str(st.secrets[secret_key])
+    except Exception:
+        # Secrets are optional; local runs can use a .env file or deterministic fallback.
+        pass
 
 import config
 from agent.core import AutonomousAgent, LITELLM_AVAILABLE
@@ -23,14 +38,6 @@ from tools.duplicate_checker import check_duplicate
 from tools.invoice_reader import read_invoice
 from tools.invoice_search import search_invoices
 from company_system.setup_db import initialize_database, reset_database
-
-# Page Configuration
-st.set_page_config(
-    page_title="Autonomous AI Task Worker — Finance Clerk",
-    page_icon="🤖",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
 
 # Initialize database on first run
 initialize_database()
@@ -102,7 +109,7 @@ st.markdown(
 )
 
 # Tabs: Agent Chat / System Database
-tab_chat, tab_db, tab_invoices, tab_arch = st.tabs(["💬 Agent Interface", "🗄️ ERP Database Explorer", "📂 Invoice Directory", "📐 Architecture & State Machine"])
+tab_chat, tab_history, tab_db, tab_invoices, tab_arch = st.tabs(["💬 Agent Interface", "📈 Run History", "🗄️ ERP Database Explorer", "📂 Invoice Intake", "📐 Architecture & State Machine"])
 
 with tab_chat:
     # 1-Click Prompt Templates
@@ -231,6 +238,32 @@ with tab_chat:
             finally:
                 set_approval_callback(None)
 
+            read_step = next((step for step in result["steps"] if step["tool"] == "read_invoice"), None)
+            invoice_result = (read_step or {}).get("result", {})
+            reasons = [
+                step.get("result", {}).get("error") or step.get("result", {}).get("reason")
+                for step in result["steps"]
+                if step.get("status") != "success"
+            ]
+            if result["success"]:
+                decision = "Approved for processing"
+            elif result["status"] == "DUPLICATE_BLOCKED":
+                decision = "Duplicate · no action"
+            elif result["status"] == "APPROVAL_REJECTED":
+                decision = "Approval declined"
+            else:
+                decision = "Held for review"
+            conn = sqlite3.connect(config.DB_PATH)
+            conn.execute(
+                """INSERT INTO process_runs (task, invoice_number, vendor_name, amount, status, decision, reason, report)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (task_to_run, invoice_result.get("invoice_number"), invoice_result.get("vendor_name"),
+                 invoice_result.get("total_amount"), result["status"], decision,
+                 " | ".join(filter(None, reasons)) or result.get("final_response"), result.get("report"))
+            )
+            conn.commit()
+            conn.close()
+
             reasoning = result["reasoning"]
             model_note = f" via `{reasoning['model']}`" if reasoning.get("model") else ""
             status_container.write(
@@ -261,6 +294,22 @@ with tab_chat:
             st.markdown("### 📄 Completion & Audit Report")
             st.markdown(result["report"])
 
+with tab_history:
+    st.subheader("Invoice processing run history")
+    run_history = load_db_table("process_runs")
+    if run_history.empty:
+        st.info("No invoice runs yet. Upload a demo PDF or submit a task to create the first run.")
+    else:
+        display_columns = ["created_at", "invoice_number", "vendor_name", "amount", "decision", "status", "reason"]
+        st.dataframe(run_history[display_columns].sort_values("created_at", ascending=False), use_container_width=True, hide_index=True)
+        run_ids = run_history["id"].tolist()
+        selected_run = st.selectbox("View run details", run_ids, format_func=lambda run_id: f"Run #{run_id}")
+        selected = run_history.loc[run_history["id"] == selected_run].iloc[0]
+        st.markdown(f"**Task:** {selected['task']}  \n**Decision:** {selected['decision']}  \n**Reason:** {selected['reason']}")
+        if selected["report"]:
+            with st.expander("Execution report"):
+                st.markdown(selected["report"])
+
 with tab_db:
     st.subheader("🏢 Internal ERP Accounting Database")
     col_a, col_b = st.columns(2)
@@ -283,12 +332,36 @@ with tab_db:
         st.dataframe(load_db_table("purchase_orders"), use_container_width=True)
 
 with tab_invoices:
-    st.subheader("📂 Invoice Directory (`invoices/`)")
+    st.subheader("📥 Submit an invoice PDF")
+    st.caption("Upload a text-based PDF to run it through extraction, duplicate checks, vendor/PO rules, approval controls, and verification. Scanned PDFs are flagged for review because OCR is not enabled in this demo.")
+    with st.form("invoice_pdf_upload"):
+        uploaded_pdf = st.file_uploader("Invoice PDF", type=["pdf"])
+        start_pdf_run = st.form_submit_button("Analyze invoice", type="primary", disabled=uploaded_pdf is None)
+    if start_pdf_run and uploaded_pdf is not None:
+        safe_name = os.path.basename(uploaded_pdf.name)
+        if not safe_name.lower().endswith(".pdf"):
+            st.error("Please upload a PDF invoice.")
+        else:
+            destination = os.path.join(config.INVOICE_DIR, safe_name)
+            with open(destination, "wb") as invoice_file:
+                invoice_file.write(uploaded_pdf.getbuffer())
+            st.session_state.pending_agent_task = f"Process the invoice in {safe_name} and explain the validation decision."
+            st.rerun()
+
+    st.divider()
+    st.subheader("📂 Demo invoices and sample data")
     for f in sorted(os.listdir(config.INVOICE_DIR)):
         if f.endswith(".json"):
             with st.expander(f"📄 {f}"):
                 with open(os.path.join(config.INVOICE_DIR, f)) as fp:
                     st.json(json.load(fp))
+        elif f.lower().endswith(".pdf"):
+            with st.expander(f"📄 {f}"):
+                invoice = read_invoice(os.path.join(config.INVOICE_DIR, f))
+                if invoice.get("success"):
+                    st.write({key: value for key, value in invoice.items() if key not in {"raw_text"}})
+                else:
+                    st.warning(invoice.get("error", "PDF could not be extracted."))
 
 with tab_arch:
     st.subheader("📐 Agent State Machine & ReAct Architecture")

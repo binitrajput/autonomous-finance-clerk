@@ -3,7 +3,7 @@ import json
 import math
 import re
 import time
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Callable
 
 try:
     import litellm
@@ -32,7 +32,12 @@ class AutonomousAgent:
         self.max_steps = max_steps or config.MAX_STEPS
         self.tool_schemas = get_tool_schemas()
 
-    def run(self, task: str, verbose: bool = True) -> Dict[str, Any]:
+    def run(
+        self,
+        task: str,
+        verbose: bool = True,
+        on_step: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> Dict[str, Any]:
         """Run the autonomous agent loop to achieve the natural language goal."""
         memory = WorkingMemory(goal=task)
 
@@ -91,7 +96,7 @@ class AutonomousAgent:
                 if verbose:
                     print(f"⚙️ Tool Selected: `{tool_name}`")
                     print(f"📥 Arguments: {json.dumps(tool_args, indent=2)}")
-
+ 
                 # ACT: Execute tool
                 tool_result = execute_tool(tool_name, tool_args)
                 tool_succeeded = tool_result.get("success", False)
@@ -110,6 +115,17 @@ class AutonomousAgent:
 
                 # OBSERVE & REMEMBER: Record into working memory
                 memory.add_step(tool_name, tool_args, tool_result, status=tool_status)
+                if on_step is not None:
+                    try:
+                        on_step({
+                            "step": len(memory.steps),
+                            "tool": tool_name,
+                            "arguments": tool_args,
+                            "result": tool_result,
+                            "status": tool_status,
+                        })
+                    except Exception:
+                        pass
 
                 # Feed tool result back into conversation for next reasoning loop
                 messages.append({
@@ -142,9 +158,23 @@ class AutonomousAgent:
                     status = "MALFORMED_BLOCKED"
                     break
 
+                if tool_name == "read_invoice" and tool_result.get("success") and tool_result.get("needs_review"):
+                    final_text = (
+                        "Held for AP review: "
+                        + "; ".join(tool_result.get("review_reasons", []))
+                        + ". No ledger entry was created."
+                    )
+                    status = "REVIEW_REQUIRED"
+                    break
+
                 if tool_name == "read_invoice" and tool_result.get("blocked"):
                     final_text = f"Halted: Invoice file access was blocked ({tool_result.get('error')}). No ledger entry created."
                     status = "ACCESS_BLOCKED"
+                    break
+
+                if tool_name == "insert_ledger_entry" and not tool_result.get("success"):
+                    final_text = f"Held for AP review: {tool_result.get('error', 'Ledger validation failed.')}. No ledger entry was created."
+                    status = "REVIEW_REQUIRED"
                     break
 
                 if tool_name == "request_user_approval" and not tool_result.get("approved"):
@@ -152,7 +182,7 @@ class AutonomousAgent:
                     status = "APPROVAL_REJECTED"
                     break
 
-            if status in ["DUPLICATE_BLOCKED", "MALFORMED_BLOCKED", "ACCESS_BLOCKED", "APPROVAL_REJECTED"]:
+            if status in ["DUPLICATE_BLOCKED", "MALFORMED_BLOCKED", "ACCESS_BLOCKED", "APPROVAL_REJECTED", "REVIEW_REQUIRED"]:
                 break
 
         if not finished and status == "COMPLETED":

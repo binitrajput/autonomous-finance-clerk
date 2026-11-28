@@ -58,3 +58,17 @@ CREATE TABLE IF NOT EXISTS approval_events (
     context_json TEXT NOT NULL DEFAULT '{}',
     decided_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Durable case-study run history, including safe holds and failed validations.
+CREATE TABLE IF NOT EXISTS process_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task TEXT NOT NULL,
+    invoice_number TEXT,
+    vendor_name TEXT,
+    amount REAL,
+    status TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    reason TEXT,
+    report TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

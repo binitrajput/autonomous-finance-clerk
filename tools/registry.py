@@ -48,13 +48,13 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "read_invoice",
-            "description": "Read and validate an invoice file. Returns parsed vendor, amount, due date, line items, or error if malformed.",
+            "description": "Read and validate a JSON or text-based PDF invoice. Returns extracted vendor, amount, due date, and PO, or a clear review error if fields cannot be extracted.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "file_path": {
                         "type": "string",
-                        "description": "Path to the invoice JSON file (e.g. 'invoices/acme_corp_INV-2024-0042.json')."
+                        "description": "Path to an invoice JSON or PDF file inside the invoices directory."
                     }
                 },
                 "required": ["file_path"]
@@ -65,13 +65,13 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "query_database",
-            "description": "Execute a safe read-only SQL query against the company database to check vendors, purchase orders, or ledger entries.",
+            "description": "Execute a safe read-only SELECT query against the company database. Schema: vendors(id, name, tax_id, email, payment_terms, status, created_at); purchase_orders(id, po_number, vendor_id, description, approved_amount, status, created_at); ledger(id, invoice_number, vendor_id, po_number, amount, currency, due_date, status, entered_by, entered_at, notes); processed_invoices(id, invoice_number, vendor_id, file_path, processed_at, ledger_entry_id). The vendors primary key is `id`, not `vendor_id`. Example: SELECT id, name, tax_id, status FROM vendors WHERE name LIKE '%Acme%'.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "SQL SELECT query (e.g. \"SELECT * FROM vendors WHERE name LIKE '%Acme%'\")."
+                        "description": "SQL SELECT query using the schema in the tool description. For vendor ID, select vendors.id (there is no vendors.vendor_id column)."
                     }
                 },
                 "required": ["query"]

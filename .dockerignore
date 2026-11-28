@@ -1,0 +1,9 @@
+.venv
+venv
+__pycache__
+*.pyc
+.git
+frontend/node_modules
+company_system/company.db
+logs
+.pytest_cache

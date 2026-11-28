@@ -72,6 +72,7 @@ def insert_ledger_entry(
             "threshold": config.APPROVAL_THRESHOLD
         }
 
+
     # 2. Database Write
     conn = None
     try:

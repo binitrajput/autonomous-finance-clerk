@@ -23,8 +23,8 @@ def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
 
     matches: List[Dict[str, Any]] = []
     
-    # Check if a specific .json file is referenced in query or vendor_name
-    file_ref_match = re.search(r"([\w\-]+\.json)", f"{vendor_name} {query}", re.IGNORECASE)
+    # Check if a specific JSON/PDF file is referenced in query or vendor_name
+    file_ref_match = re.search(r"([\w\-]+\.(?:json|pdf))", f"{vendor_name} {query}", re.IGNORECASE)
     target_file_ref = file_ref_match.group(1).lower() if file_ref_match else None
 
     # If an exact filename was referenced, find and return that exact file
@@ -54,7 +54,7 @@ def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
     keywords = [w for w in re.split(r"\W+", search_text) if len(w) > 2 and w not in ["process", "invoice", "the", "from", "and", "our", "system", "into", "enter"]]
 
     for filename in sorted(os.listdir(invoice_dir)):
-        if not filename.endswith(".json"):
+        if not filename.lower().endswith((".json", ".pdf")):
             continue
 
         file_path = os.path.join(invoice_dir, filename)
@@ -67,17 +67,25 @@ def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
 
         # Peek inside file for content match
         try:
-            with open(file_path, "r") as f:
-                content = json.load(f)
+            if filename.lower().endswith(".json"):
+                with open(file_path, "r") as f:
+                    content = json.load(f)
                 meta["invoice_number"] = content.get("invoice_number", "UNKNOWN")
                 meta["vendor_name"] = content.get("vendor_name", "UNKNOWN")
                 meta["invoice_date"] = content.get("invoice_date", "")
                 meta["total_amount"] = content.get("total_amount")
-
-                # 3. Check vendor name inside content
                 v_inside = str(content.get("vendor_name", "")).lower()
                 if any(k in v_inside for k in keywords):
                     file_matched = True
+            else:
+                from tools.invoice_reader import read_invoice
+                content = read_invoice(file_path)
+                if content.get("success"):
+                    meta.update({key: content.get(key) for key in ("invoice_number", "vendor_name", "invoice_date", "total_amount")})
+                    if any(k in str(content.get("vendor_name", "")).lower() for k in keywords):
+                        file_matched = True
+                else:
+                    meta["read_error"] = content.get("error", "Could not extract PDF text")
         except Exception:
             meta["read_error"] = "Corrupted or unreadable file"
 

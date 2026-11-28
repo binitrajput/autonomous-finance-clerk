@@ -1,0 +1,293 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  CheckCircle2,
+  Eye,
+  History,
+  Search,
+  X,
+  XCircle,
+} from 'lucide-react';
+import type { ProcessRunRecord } from '../types';
+import { formatCurrency, formatLocalTime } from '../utils/format';
+import { AuditReportView } from './AuditReportView';
+
+interface RunHistoryProps {
+  runs: ProcessRunRecord[];
+  loading: boolean;
+  error: string | null;
+}
+
+type StatusFilter = 'ALL' | 'APPROVED' | 'REVIEW' | 'BLOCKED';
+type SortField = 'date' | 'amount';
+
+function RunStatusPill({ status }: { status: string }) {
+  const s = status.toUpperCase();
+  if (s === 'COMPLETED' || s.includes('APPROVED')) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#16A34A] ring-1 ring-emerald-600/20">
+        <CheckCircle2 className="h-3 w-3" /> {status}
+      </span>
+    );
+  }
+  if (s.includes('DUPLICATE') || s.includes('REJECTED') || s.includes('FAILED') || s.includes('MALFORMED')) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#DC2626] ring-1 ring-red-600/20">
+        <XCircle className="h-3 w-3" /> {status}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#D97706] ring-1 ring-amber-600/20">
+      <AlertTriangle className="h-3 w-3" /> {status}
+    </span>
+  );
+}
+
+export function RunHistory({ runs, loading, error }: RunHistoryProps) {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [sortField, setSortField] = useState<SortField>('date');
+  const [sortAsc, setSortAsc] = useState(false);
+  const [selectedRun, setSelectedRun] = useState<ProcessRunRecord | null>(null);
+
+  const kpis = useMemo(() => {
+    const total = runs.length;
+    const approved = runs.filter((r) => r.status === 'COMPLETED').length;
+    const held = total - approved;
+    const volume = runs
+      .filter((r) => r.status === 'COMPLETED' && typeof r.amount === 'number')
+      .reduce((acc, r) => acc + (r.amount || 0), 0);
+    return { total, approved, held, volume };
+  }, [runs]);
+
+  const filteredRuns = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = runs.filter((r) => {
+      if (statusFilter === 'APPROVED' && r.status !== 'COMPLETED') return false;
+      if (statusFilter === 'REVIEW' && r.status !== 'REVIEW_REQUIRED') return false;
+      if (
+        statusFilter === 'BLOCKED' &&
+        !['DUPLICATE_BLOCKED', 'APPROVAL_REJECTED', 'MALFORMED_BLOCKED', 'FAILED'].includes(
+          r.status
+        )
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(r.id).includes(q) ||
+        (r.invoice_number || '').toLowerCase().includes(q) ||
+        (r.vendor_name || '').toLowerCase().includes(q) ||
+        (r.decision || '').toLowerCase().includes(q) ||
+        (r.reason || '').toLowerCase().includes(q)
+      );
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortField === 'amount') {
+        const diff = (a.amount || 0) - (b.amount || 0);
+        return sortAsc ? diff : -diff;
+      }
+      const diff = a.id - b.id;
+      return sortAsc ? diff : -diff;
+    });
+  }, [runs, search, statusFilter, sortField, sortAsc]);
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortAsc((v) => !v);
+    } else {
+      setSortField(field);
+      setSortAsc(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* KPI Summary */}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
+          <p className="text-xs font-medium text-[#64748B]">Total Runs</p>
+          <p className="mt-1 text-2xl font-semibold text-[#172033]">{kpis.total}</p>
+        </div>
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
+          <p className="text-xs font-medium text-[#64748B]">Approved & Posted</p>
+          <p className="mt-1 text-2xl font-semibold text-[#16A34A]">{kpis.approved}</p>
+        </div>
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
+          <p className="text-xs font-medium text-[#64748B]">Held / Blocked</p>
+          <p className="mt-1 text-2xl font-semibold text-[#D97706]">{kpis.held}</p>
+        </div>
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
+          <p className="text-xs font-medium text-[#64748B]">Approved Volume</p>
+          <p className="mt-1 text-2xl font-semibold text-[#172033]">
+            {formatCurrency(kpis.volume)}
+          </p>
+        </div>
+      </div>
+
+      {/* Filters & Search */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-xs">
+        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#64748B]" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by invoice #, vendor, or decision..."
+            aria-label="Search run history"
+            className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#172033] placeholder:text-[#94A3B8] focus:border-[#4F46E5] focus:bg-white"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['ALL', 'All'],
+              ['APPROVED', 'Approved'],
+              ['REVIEW', 'Review Required'],
+              ['BLOCKED', 'Blocked / Failed'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setStatusFilter(id)}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                statusFilter === id
+                  ? 'bg-[#111827] text-white'
+                  : 'bg-[#F1F5F9] text-[#64748B] hover:text-[#172033]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Error State */}
+      {error && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-[#DC2626]">
+          {error}
+        </div>
+      )}
+
+      {/* Table */}
+      <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]">
+              <tr>
+                <th className="px-4 py-3 font-semibold">Run ID</th>
+                <th className="px-4 py-3 font-semibold">Invoice Number</th>
+                <th className="px-4 py-3 font-semibold">Vendor</th>
+                <th className="px-4 py-3 font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('amount')}
+                    className="inline-flex items-center gap-1 hover:text-[#172033]"
+                  >
+                    Amount <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-4 py-3 font-semibold">Decision</th>
+                <th className="px-4 py-3 font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('date')}
+                    className="inline-flex items-center gap-1 hover:text-[#172033]"
+                  >
+                    Execution Date <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-4 py-3 text-right font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E8F0]">
+              {loading ? (
+                Array.from({ length: 4 }).map((_, i) => (
+                  <tr key={i} className="animate-pulse">
+                    <td colSpan={7} className="px-4 py-4">
+                      <div className="h-4 w-full rounded bg-[#F1F5F9]" />
+                    </td>
+                  </tr>
+                ))
+              ) : filteredRuns.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-12 text-center">
+                    <History className="mx-auto h-7 w-7 text-[#CBD5E1]" />
+                    <p className="mt-2 text-xs font-medium text-[#64748B]">
+                      {runs.length === 0
+                        ? 'No invoice runs recorded yet. Process an invoice in Live Run to see history.'
+                        : 'No runs match the current search or filter.'}
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                filteredRuns.map((r) => (
+                  <tr key={r.id} className="transition hover:bg-[#F8FAFC]">
+                    <td className="px-4 py-3 font-mono text-[11px] text-[#64748B]">#{r.id}</td>
+                    <td className="px-4 py-3 font-medium text-[#172033]">
+                      {r.invoice_number || '—'}
+                    </td>
+                    <td className="px-4 py-3 text-[#172033]">{r.vendor_name || '—'}</td>
+                    <td className="px-4 py-3 font-medium text-[#172033]">
+                      {formatCurrency(r.amount)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col items-start gap-1">
+                        <RunStatusPill status={r.status} />
+                        <span className="text-[11px] text-[#64748B]">{r.decision}</span>
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-[#64748B]">
+                      {formatLocalTime(r.created_at)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRun(r)}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#172033] hover:bg-[#F1F5F9]"
+                      >
+                        <Eye className="h-3 w-3" /> Details
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Run Details Drawer/Card */}
+      {selectedRun && (
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
+          <div className="mb-3 flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[#172033]">
+                Audit Report — Run #{selectedRun.id}
+              </h3>
+              <p className="text-xs text-[#64748B]">{selectedRun.task}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedRun(null)}
+              aria-label="Close audit report"
+              className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#172033]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="max-h-[480px] overflow-auto">
+            <AuditReportView
+              markdown={selectedRun.report || selectedRun.reason || 'No detailed report recorded.'}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
