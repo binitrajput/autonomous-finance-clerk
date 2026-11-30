@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT NOT NULL,
     password_hash TEXT,
     auth_provider TEXT NOT NULL DEFAULT 'local',
+    avatar_url TEXT,
     org_id INTEGER NOT NULL REFERENCES organizations(id),
     role TEXT NOT NULL DEFAULT 'admin',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP

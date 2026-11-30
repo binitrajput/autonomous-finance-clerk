@@ -1,4 +1,5 @@
-import { Cpu, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Cpu, RefreshCw, SlidersHorizontal, Upload, X } from 'lucide-react';
 import type { HealthInfo } from '../types';
 
 interface SettingsModalProps {
@@ -10,9 +11,12 @@ interface SettingsModalProps {
   showTokenUsage: boolean;
   selectedModel: string;
   agentMode: 'hybrid' | 'react';
+  avatarUrl?: string | null;
+  userName?: string;
   onChangeModel: (model: string) => void;
   onChangeAgentMode: (mode: 'hybrid' | 'react') => void;
   onToggleTokenUsage: () => void;
+  onUpdateAvatar: (avatarUrl: string | null) => Promise<void>;
   onClose: () => void;
   onRequestReset: () => void;
 }
@@ -26,13 +30,57 @@ export function SettingsModal({
   showTokenUsage,
   selectedModel,
   agentMode,
+  avatarUrl,
+  userName = 'User',
   onChangeModel,
   onChangeAgentMode,
   onToggleTokenUsage,
+  onUpdateAvatar,
   onClose,
   onRequestReset,
 }: SettingsModalProps) {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+
   if (!open) return null;
+
+  const initials =
+    userName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'U';
+
+  const handleAvatarFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        const size = 192;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/webp', 0.88);
+        setSavingAvatar(true);
+        try {
+          await onUpdateAvatar(dataUrl);
+        } finally {
+          setSavingAvatar(false);
+        }
+      };
+      if (typeof reader.result === 'string') {
+        img.src = reader.result;
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   return (
     <div
@@ -125,6 +173,66 @@ export function SettingsModal({
                   }`}
                 />
               </button>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#E2E8F0] p-3.5">
+            <p className="font-semibold text-[#172033]">Profile / Organization Logo</p>
+            <p className="mt-0.5 text-[11px] text-[#64748B]">
+              Customize your workspace avatar (Google users inherit their Google photo by default).
+            </p>
+            <div className="mt-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-[#E2E8F0] bg-[#111827] text-xs font-semibold text-white">
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={userName}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span>{initials}</span>
+                  )}
+                </div>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleAvatarFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={savingAvatar}
+                  onClick={() => fileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#172033] hover:bg-[#F8FAFC] disabled:opacity-50"
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>{savingAvatar ? 'Saving...' : 'Upload Logo'}</span>
+                </button>
+              </div>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  disabled={savingAvatar}
+                  onClick={async () => {
+                    setSavingAvatar(true);
+                    try {
+                      await onUpdateAvatar(null);
+                    } finally {
+                      setSavingAvatar(false);
+                    }
+                  }}
+                  className="text-[11px] font-medium text-[#64748B] hover:text-[#172033]"
+                >
+                  Reset Default
+                </button>
+              )}
             </div>
           </div>
 

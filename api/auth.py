@@ -96,6 +96,7 @@ def verify_google_id_token(id_token: str) -> Optional[Dict[str, Any]]:
         return {
             "email": info.get("email"),
             "name": info.get("name") or str(info.get("email", "")).split("@")[0],
+            "picture": info.get("picture"),
         }
     except Exception:
         return None

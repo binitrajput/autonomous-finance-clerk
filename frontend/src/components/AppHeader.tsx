@@ -24,6 +24,7 @@ interface AppHeaderProps {
   runCount: number;
   userName?: string;
   workspaceName?: string;
+  avatarUrl?: string | null;
   onOpenAuth: () => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
@@ -36,6 +37,7 @@ export function AppHeader({
   runCount,
   userName = 'Demo User',
   workspaceName = 'Radha Madhav Enterprises',
+  avatarUrl,
   onOpenAuth,
   onOpenSettings,
   onSignOut,
@@ -82,6 +84,14 @@ export function AppHeader({
     onSelectErpSection(section);
     onTabChange('erp');
   };
+
+  const initials =
+    userName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'U';
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-white text-[#172033]">
@@ -186,25 +196,46 @@ export function AppHeader({
             onClick={() => setMenuOpen((o) => !o)}
             aria-expanded={menuOpen}
             aria-label="Open profile menu"
-            className="h-9 w-9 overflow-hidden rounded-full border border-[#E2E8F0] transition hover:border-[#94A3B8]"
+            title={`${userName} · ${workspaceName}`}
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-[#E2E8F0] bg-[#111827] text-xs font-semibold text-white transition-all duration-150 hover:scale-105 hover:ring-4 hover:ring-slate-200/80 ${
+              menuOpen ? 'scale-105 ring-4 ring-slate-200/80' : ''
+            }`}
           >
-            <img
-              src="/profile-avatar.png"
-              alt="Demo User"
-              className="h-full w-full object-cover"
-            />
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={userName}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span>{initials}</span>
+            )}
           </button>
 
-          {menuOpen && (
-            <div className="absolute right-0 top-11 z-40 w-64 rounded-[12px] border border-[#E2E8F0] bg-white py-1.5 text-[#172033] shadow-lg">
+          <div
+            aria-hidden={!menuOpen}
+            className={`absolute right-0 top-11 z-40 w-64 origin-top-right rounded-[12px] border border-[#E2E8F0] bg-white py-1.5 text-[#172033] shadow-lg transition-all duration-150 ease-out ${
+              menuOpen
+                ? 'pointer-events-auto scale-100 translate-y-0 opacity-100'
+                : 'pointer-events-none scale-95 -translate-y-1 opacity-0'
+            }`}
+          >
               {/* Top Profile Row */}
               <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-3 py-2.5">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <img
-                    src="/profile-avatar.png"
-                    alt="Demo User"
-                    className="h-8 w-8 shrink-0 rounded-full border border-[#E2E8F0] object-cover"
-                  />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2E8F0] bg-[#111827] text-[11px] font-semibold text-white">
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt={userName}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span>{initials}</span>
+                    )}
+                  </div>
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-[#172033]">
                       {userName}
@@ -330,8 +361,7 @@ export function AppHeader({
                   <span>Sign out</span>
                 </button>
               </div>
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </header>

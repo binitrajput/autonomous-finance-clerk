@@ -111,6 +111,10 @@ class GoogleAuthRequest(BaseModel):
     organization_name: Optional[str] = None
 
 
+class UpdateAvatarRequest(BaseModel):
+    avatar_url: Optional[str] = None
+
+
 _RUN_LOCK = threading.Lock()
 _RUNS: Dict[str, Dict[str, Any]] = {}
 _BATCH_LOCK = threading.Lock()
@@ -135,6 +139,7 @@ def _get_auth_context(request: Request) -> Dict[str, Any]:
                 "org_id": int(claims["org_id"]),
                 "org_name": claims.get("org_name"),
                 "mode": claims.get("mode", "jwt"),
+                "picture": claims.get("picture"),
             }
     return {
         "authenticated": False,
@@ -196,9 +201,60 @@ def health() -> Dict[str, Any]:
     }
 
 
+def _ensure_avatar_column() -> None:
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        conn.close()
+
+
+def _get_user_avatar(user_id: Optional[int], mode: str = "jwt") -> Optional[str]:
+    if not user_id:
+        return "/profile-avatar.png" if mode == "demo" else None
+    _ensure_avatar_column()
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        row = conn.execute("SELECT avatar_url FROM users WHERE id = ?", (user_id,)).fetchone()
+        if row and row[0]:
+            return str(row[0])
+        return "/profile-avatar.png" if mode == "demo" else None
+    finally:
+        conn.close()
+
+
 @app.get("/api/auth/me")
 def auth_me(request: Request) -> Dict[str, Any]:
-    return _get_auth_context(request)
+    ctx = _get_auth_context(request)
+    if ctx.get("authenticated"):
+        ctx["avatar_url"] = _get_user_avatar(ctx.get("user_id"), ctx.get("mode", "jwt"))
+    return ctx
+
+
+@app.post("/api/auth/avatar")
+def update_avatar(req: UpdateAvatarRequest, request: Request) -> Dict[str, Any]:
+    ctx = _get_auth_context(request)
+    if not ctx.get("authenticated") or not ctx.get("user_id"):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    avatar = (req.avatar_url or "").strip() or None
+    if avatar and len(avatar) > 600_000:
+        raise HTTPException(status_code=400, detail="Logo image is too large (max ~400 KB).")
+    if avatar is None and ctx.get("mode") == "google" and ctx.get("picture"):
+        avatar = str(ctx["picture"])
+    _ensure_avatar_column()
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        conn.execute("UPDATE users SET avatar_url = ? WHERE id = ?", (avatar, ctx["user_id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "ok": True,
+        "avatar_url": avatar or ("/profile-avatar.png" if ctx.get("mode") == "demo" else None),
+    }
 
 
 @app.post("/api/auth/signup")
@@ -248,17 +304,18 @@ def signup(req: SignupRequest, response: FastAPIResponse) -> Dict[str, Any]:
         "mode": "jwt",
     }
     _issue_auth_cookie(response, claims)
-    return {"authenticated": True, **claims, "workspace": org_name, "user": name}
+    return {"authenticated": True, **claims, "workspace": org_name, "user": name, "avatar_url": None}
 
 
 @app.post("/api/auth/login")
 def login(req: LoginRequest, response: FastAPIResponse) -> Dict[str, Any]:
+    _ensure_avatar_column()
     email = req.email.strip().lower()
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
-            """SELECT u.id, u.email, u.name, u.password_hash, u.org_id, o.name AS org_name
+            """SELECT u.id, u.email, u.name, u.password_hash, u.avatar_url, u.org_id, o.name AS org_name
                FROM users u
                JOIN organizations o ON u.org_id = o.id
                WHERE u.email = ?""",
@@ -279,22 +336,30 @@ def login(req: LoginRequest, response: FastAPIResponse) -> Dict[str, Any]:
         "mode": "jwt",
     }
     _issue_auth_cookie(response, claims)
-    return {"authenticated": True, **claims, "workspace": row["org_name"], "user": row["name"]}
+    return {
+        "authenticated": True,
+        **claims,
+        "workspace": row["org_name"],
+        "user": row["name"],
+        "avatar_url": row["avatar_url"],
+    }
 
 
 @app.post("/api/auth/google")
 def login_google(req: GoogleAuthRequest, response: FastAPIResponse) -> Dict[str, Any]:
+    _ensure_avatar_column()
     info = verify_google_id_token(req.id_token)
     if not info or not info.get("email"):
         raise HTTPException(status_code=401, detail="Invalid or unconfigured Google ID token.")
     email = str(info["email"]).strip().lower()
     name = str(info.get("name") or email.split("@")[0]).strip()
+    google_picture = str(info.get("picture") or "").strip() or None
 
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
-            """SELECT u.id, u.email, u.name, u.org_id, o.name AS org_name
+            """SELECT u.id, u.email, u.name, u.avatar_url, u.org_id, o.name AS org_name
                FROM users u
                JOIN organizations o ON u.org_id = o.id
                WHERE u.email = ?""",
@@ -302,6 +367,10 @@ def login_google(req: GoogleAuthRequest, response: FastAPIResponse) -> Dict[str,
         ).fetchone()
         if row:
             user_id, org_id, org_name = row["id"], row["org_id"], row["org_name"]
+            avatar_url = row["avatar_url"] or google_picture
+            if not row["avatar_url"] and google_picture:
+                conn.execute("UPDATE users SET avatar_url = ? WHERE id = ?", (google_picture, user_id))
+                conn.commit()
         else:
             org_name = (req.organization_name or f"{name}'s Workspace").strip()
             import re as _re
@@ -312,10 +381,11 @@ def login_google(req: GoogleAuthRequest, response: FastAPIResponse) -> Dict[str,
                 (org_name, slug),
             ).lastrowid
             user_id = conn.execute(
-                """INSERT INTO users (email, name, password_hash, auth_provider, org_id, role)
-                   VALUES (?, ?, NULL, 'google', ?, 'admin')""",
-                (email, name, org_id),
+                """INSERT INTO users (email, name, password_hash, auth_provider, avatar_url, org_id, role)
+                   VALUES (?, ?, NULL, 'google', ?, ?, 'admin')""",
+                (email, name, google_picture, org_id),
             ).lastrowid
+            avatar_url = google_picture
             conn.commit()
     finally:
         conn.close()
@@ -327,9 +397,16 @@ def login_google(req: GoogleAuthRequest, response: FastAPIResponse) -> Dict[str,
         "org_id": org_id,
         "org_name": org_name,
         "mode": "google",
+        "picture": google_picture,
     }
     _issue_auth_cookie(response, claims)
-    return {"authenticated": True, **claims, "workspace": org_name, "user": name}
+    return {
+        "authenticated": True,
+        **claims,
+        "workspace": org_name,
+        "user": name,
+        "avatar_url": avatar_url,
+    }
 
 
 @app.post("/api/auth/demo")
@@ -349,6 +426,7 @@ def login_demo(response: FastAPIResponse) -> Dict[str, Any]:
         **claims,
         "user": "Demo User",
         "workspace": "Radha Madhav Enterprises",
+        "avatar_url": _get_user_avatar(1, "demo"),
     }
 
 

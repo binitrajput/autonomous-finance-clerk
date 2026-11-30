@@ -43,6 +43,16 @@ export function App() {
   });
   const [activeTab, setActiveTab] = useState<TabId>('live');
   const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(true);
+  const [leftWidthPct, setLeftWidthPct] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('afc_left_width'));
+      return Number.isFinite(saved) && saved >= 24 && saved <= 58 ? saved : 34;
+    } catch {
+      return 34;
+    }
+  });
+  const [isResizing, setIsResizing] = useState<boolean>(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const [erpSection, setErpSection] = useState<SectionKey>('purchase_orders');
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [invoices, setInvoices] = useState<InvoiceFile[]>([]);
@@ -207,6 +217,7 @@ export function App() {
             email: data.email,
             org_name: data.org_name || 'Organization',
             mode: data.mode || 'jwt',
+            avatar_url: data.avatar_url ?? null,
           });
           setIsAuthenticated(true);
         }
@@ -222,6 +233,7 @@ export function App() {
       email: data?.email || 'demo@radhamadhav.com',
       org_name: data?.org_name || 'Radha Madhav Enterprises',
       mode: 'demo',
+      avatar_url: data?.avatar_url ?? '/profile-avatar.png',
     });
     try {
       window.sessionStorage.setItem('afc_demo_auth', '1');
@@ -471,6 +483,35 @@ export function App() {
     }
   };
 
+  const handleStartResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsResizing(true);
+    const onMove = (ev: MouseEvent) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(58, Math.max(24, Math.round(pct * 10) / 10));
+      setLeftWidthPct(clamped);
+    };
+    const onUp = () => {
+      setIsResizing(false);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setLeftWidthPct((current) => {
+        try {
+          window.localStorage.setItem('afc_left_width', String(current));
+        } catch {
+          // ignore
+        }
+        return current;
+      });
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, []);
+
   if (!isAuthenticated) {
     return <LoginView onEnterDemo={handleEnterDemo} onAuthSuccess={handleAuthSuccess} />;
   }
@@ -484,6 +525,7 @@ export function App() {
         runCount={runs.length}
         userName={authUser?.name}
         workspaceName={authUser?.org_name}
+        avatarUrl={authUser?.avatar_url}
         onOpenAuth={() => setAuthModalOpen(true)}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onSignOut={handleSignOut}
@@ -491,10 +533,19 @@ export function App() {
 
       <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
         {activeTab === 'live' && (
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+          <div
+            ref={splitContainerRef}
+            className={`flex flex-col gap-6 lg:flex-row lg:items-stretch lg:gap-0 ${
+              isResizing ? 'select-none' : ''
+            }`}
+          >
             {/* Left Column: Invoice Intake, Configuration & Document Preview */}
             {leftPanelOpen ? (
-              <div className="w-full space-y-6 lg:w-[34%] lg:shrink-0">
+              <>
+                <div
+                  style={{ ['--left-w' as string]: `${leftWidthPct}%` }}
+                  className="w-full space-y-6 lg:w-[var(--left-w)] lg:shrink-0 lg:pr-3"
+                >
                 <section className="space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs sm:p-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-semibold text-[#172033]">Invoice Intake</h2>
@@ -555,9 +606,49 @@ export function App() {
                 </section>
 
                 <DocumentPreview selectedFile={selectedFile} />
-              </div>
+                </div>
+
+                {/* LeetCode-style draggable vertical splitter */}
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize left panel"
+                  title="Drag to resize (double-click to reset)"
+                  onMouseDown={handleStartResize}
+                  onDoubleClick={() => {
+                    setLeftWidthPct(34);
+                    try {
+                      window.localStorage.setItem('afc_left_width', '34');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="group relative hidden w-4 shrink-0 cursor-col-resize items-stretch justify-center lg:flex"
+                >
+                  <div
+                    className={`w-[2px] rounded-full transition-colors ${
+                      isResizing
+                        ? 'bg-[#111827]'
+                        : 'bg-[#E2E8F0] group-hover:bg-[#111827]'
+                    }`}
+                  />
+                  <div
+                    className={`absolute top-1/2 -translate-y-1/2 rounded-full border px-0.5 py-2 transition-opacity ${
+                      isResizing
+                        ? 'border-[#111827] bg-[#111827] opacity-100'
+                        : 'border-[#CBD5E1] bg-white opacity-0 shadow-xs group-hover:opacity-100'
+                    }`}
+                  >
+                    <div
+                      className={`h-3 w-0.5 rounded-full ${
+                        isResizing ? 'bg-white' : 'bg-[#64748B]'
+                      }`}
+                    />
+                  </div>
+                </div>
+              </>
             ) : (
-              <div className="flex shrink-0 flex-row items-center justify-between rounded-xl border border-[#E2E8F0] bg-white p-2 shadow-xs lg:w-12 lg:flex-col lg:py-3">
+              <div className="flex shrink-0 flex-row items-center justify-between rounded-xl border border-[#E2E8F0] bg-white p-2 shadow-xs lg:mr-4 lg:w-12 lg:flex-col lg:py-3">
                 <button
                   type="button"
                   onClick={() => setLeftPanelOpen(true)}
@@ -574,7 +665,7 @@ export function App() {
             )}
 
             {/* Right Column: Command Bar, Execution Pipeline, Decision Results & Agent Activity */}
-            <div className="min-w-0 flex-1 space-y-6">
+            <div className="min-w-0 flex-1 space-y-6 lg:pl-2">
               <CommandBar
                 isRunning={isRunning}
                 uploading={uploading}
@@ -667,6 +758,24 @@ export function App() {
         showTokenUsage={showTokenUsage}
         selectedModel={selectedModel}
         agentMode={agentMode}
+        avatarUrl={authUser?.avatar_url}
+        userName={authUser?.name}
+        onUpdateAvatar={async (newUrl) => {
+          const res = await fetch('/api/auth/avatar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ avatar_url: newUrl }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast('error', data.detail || 'Could not update profile logo.');
+            return;
+          }
+          setAuthUser((prev) =>
+            prev ? { ...prev, avatar_url: data.avatar_url ?? null } : prev,
+          );
+          showToast('success', newUrl ? 'Profile logo updated.' : 'Reset to default logo.');
+        }}
         onChangeModel={(m) => {
           setSelectedModel(m);
           try {
@@ -697,7 +806,13 @@ export function App() {
 
       <AuthModal
         open={authModalOpen}
+        authUser={authUser}
         onClose={() => setAuthModalOpen(false)}
+        onSwitchToDemo={async () => {
+          await handleEnterDemo();
+          await fetchData();
+          showToast('success', 'Switched to Demo Workspace (Radha Madhav Enterprises).');
+        }}
         onSignOut={handleSignOut}
       />
 

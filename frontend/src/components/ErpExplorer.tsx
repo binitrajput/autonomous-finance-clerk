@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, CreditCard, Database, Plus, Search, X } from 'lucide-react';
+import { CheckCircle2, CreditCard, Database, Download, Plus, Search, X } from 'lucide-react';
 import type { ErpState } from '../types';
-import { formatLocalTime } from '../utils/format';
+import { downloadCsv, formatLocalTime } from '../utils/format';
 import type { PaymentTarget } from './PaymentModal';
 
 export type SectionKey = 'purchase_orders' | 'ledger' | 'vendors' | 'approval_events';
@@ -232,26 +232,37 @@ export function ErpExplorer({
                     {rows.length}
                   </span>
                 </div>
-                {section.key === 'vendors' && (
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowAddVendor((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
+                    disabled={rows.length === 0}
+                    onClick={() => downloadCsv(`${section.key}.csv`, rows)}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#172033] hover:bg-[#F1F5F9] disabled:opacity-40"
                   >
-                    {showAddVendor ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                    <span>{showAddVendor ? 'Cancel' : 'Add Vendor'}</span>
+                    <Download className="h-3 w-3 text-[#64748B]" />
+                    <span>Export CSV</span>
                   </button>
-                )}
-                {section.key === 'purchase_orders' && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAddPo((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
-                  >
-                    {showAddPo ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                    <span>{showAddPo ? 'Cancel' : 'Create PO'}</span>
-                  </button>
-                )}
+                  {section.key === 'vendors' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddVendor((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
+                    >
+                      {showAddVendor ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                      <span>{showAddVendor ? 'Cancel' : 'Add Vendor'}</span>
+                    </button>
+                  )}
+                  {section.key === 'purchase_orders' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddPo((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
+                    >
+                      {showAddPo ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                      <span>{showAddPo ? 'Cancel' : 'Create PO'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {section.key === 'vendors' && showAddVendor && (

@@ -4,6 +4,7 @@ import {
   ArrowUpDown,
   CheckCircle2,
   CreditCard,
+  Download,
   Eye,
   History,
   Search,
@@ -11,7 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ProcessRunRecord } from '../types';
-import { formatCurrency, formatLocalTime } from '../utils/format';
+import { formatCurrency, formatLocalTime, downloadCsv } from '../utils/format';
 import { AuditReportView } from './AuditReportView';
 import type { PaymentTarget } from './PaymentModal';
 
@@ -174,6 +175,29 @@ export function RunHistory({
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            disabled={filteredRuns.length === 0}
+            onClick={() =>
+              downloadCsv(
+                'run_history.csv',
+                filteredRuns.map((r) => ({
+                  id: r.id,
+                  invoice_number: r.invoice_number,
+                  vendor_name: r.vendor_name,
+                  amount: r.amount,
+                  status: r.status,
+                  decision: r.decision,
+                  reason: r.reason,
+                  created_at: r.created_at,
+                })),
+              )
+            }
+            className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#172033] transition hover:bg-[#F8FAFC] disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5 text-[#64748B]" />
+            <span>Export CSV</span>
+          </button>
         </div>
       </div>
 

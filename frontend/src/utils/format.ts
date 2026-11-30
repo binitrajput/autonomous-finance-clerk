@@ -22,6 +22,26 @@ export function formatCurrency(amount: number | null | undefined, currency = 'US
   }).format(Number(amount));
 }
 
+export function downloadCsv(filename: string, rows: Array<Record<string, unknown>>): void {
+  if (!rows.length) return;
+  const headers = Object.keys(rows[0]);
+  const escapeCell = (val: unknown) => {
+    const s = val === null || val === undefined ? '' : String(val);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = [
+    headers.map(escapeCell).join(','),
+    ...rows.map((row) => headers.map((h) => escapeCell(row[h])).join(',')),
+  ].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export const TOOL_META: Record<string, { label: string; description: string }> = {
   search_invoices: {
     label: 'Locate Invoice File',

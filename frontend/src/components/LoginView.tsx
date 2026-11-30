@@ -17,6 +17,7 @@ export interface AuthUserInfo {
   email?: string | null;
   org_name: string;
   mode: string;
+  avatar_url?: string | null;
 }
 
 interface LoginViewProps {
@@ -89,6 +90,7 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
               email: data.email,
               org_name: data.org_name || data.workspace || 'Organization',
               mode: 'google',
+              avatar_url: data.avatar_url ?? null,
             });
           } catch {
             setError('Could not complete Google Sign-In.');
@@ -153,6 +155,7 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
         email: data.email,
         org_name: data.org_name || data.workspace || 'Organization',
         mode: data.mode || 'jwt',
+        avatar_url: data.avatar_url ?? null,
       });
     } catch {
       setError('Could not reach authentication server.');

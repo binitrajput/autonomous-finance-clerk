@@ -44,6 +44,7 @@ def seed_database(db_path: str) -> None:
         ('Wipro Limited', 'TAX-WIP-29AAACW', 'ar@wipro.com', 'NET30', 'active'),
         ('Snowflake Inc.', 'TAX-SNW-99USSNW', 'billing@snowflake.com', 'NET30', 'active'),
         ('Cloudflare Inc.', 'TAX-CFL-99USCFL', 'billing@cloudflare.com', 'NET30', 'active'),
+        ('Zamp AI Inc.', 'TAX-ZMP-99USZMP', 'receivables@zamp.ai', 'NET30', 'active'),
     ]
     cursor.executemany(
         "INSERT OR IGNORE INTO vendors (name, tax_id, email, payment_terms, status) VALUES (?, ?, ?, ?, ?)",
@@ -74,6 +75,7 @@ def seed_database(db_path: str) -> None:
         ('PO-2026-211', 20, 'PowerEdge Server Upgrade', 4000.00, 'open'),
         ('PO-2026-212', 21, 'QA Automation & Testing Services', 4000.00, 'open'),
         ('PO-2026-213', 22, 'SOC Security Monitoring', 2200.00, 'open'),
+        ('PO-RME-2026-07', 25, 'Zamp AI Employee & ERP Integration', 20000.00, 'open'),
     ]
     cursor.executemany(
         "INSERT OR IGNORE INTO purchase_orders (po_number, vendor_id, description, approved_amount, status) VALUES (?, ?, ?, ?, ?)",
