@@ -60,7 +60,20 @@ def _extract_with_llm(text: Optional[str] = None, image_b64_list: Optional[List[
         raw = resp.choices[0].message.content or ""
         cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
         parsed = json.loads(cleaned)
-        return parsed if isinstance(parsed, dict) else None
+        if not isinstance(parsed, dict):
+            return None
+        usage = getattr(resp, "usage", None)
+        if usage is not None:
+            p_tok = int((usage.get("prompt_tokens") if isinstance(usage, dict) else getattr(usage, "prompt_tokens", 0)) or 0)
+            c_tok = int((usage.get("completion_tokens") if isinstance(usage, dict) else getattr(usage, "completion_tokens", 0)) or 0)
+            t_tok = int((usage.get("total_tokens") if isinstance(usage, dict) else getattr(usage, "total_tokens", 0)) or (p_tok + c_tok))
+            parsed["_llm_usage"] = {
+                "prompt_tokens": p_tok,
+                "completion_tokens": c_tok,
+                "total_tokens": t_tok,
+                "llm_calls": 1,
+            }
+        return parsed
     except Exception:
         return None
 
@@ -100,46 +113,44 @@ def _render_pdf_pages_b64(path: Path, max_pages: int = 2) -> List[str]:
         return []
 
 
-def _read_pdf(path: Path) -> Dict[str, Any]:
-    """Hybrid PDF invoice extraction: digital text (regex + LLM) and scanned Vision OCR."""
+_OCR_ENGINE = None
+
+
+def _get_ocr_engine():
+    global _OCR_ENGINE
+    if _OCR_ENGINE is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _OCR_ENGINE = RapidOCR()
+    return _OCR_ENGINE
+
+
+def _ocr_pdf_pages(path: Path, max_pages: int = 2) -> str:
+    """Run local RapidOCR on rendered PDF pages when selectable text is absent."""
     try:
-        text = _extract_pdf_text(path)
-    except ImportError:
-        return {
-            "success": False,
-            "is_malformed": True,
-            "error": "PDF support requires pdfplumber/pypdf. Install the dependencies in requirements.txt.",
-            "file_path": str(path),
-        }
-    except Exception as exc:
-        return {"success": False, "is_malformed": True, "error": f"Could not read PDF: {exc}", "file_path": str(path)}
+        import pymupdf as fitz
+        ocr = _get_ocr_engine()
+        doc = fitz.open(str(path))
+        lines: List[str] = []
+        for idx in range(min(len(doc), max_pages)):
+            pix = doc[idx].get_pixmap(dpi=150)
+            result, _ = ocr(pix.tobytes("png"))
+            if result:
+                for item in result:
+                    if len(item) >= 2 and item[1]:
+                        lines.append(str(item[1]))
+        doc.close()
+        return "\n".join(lines)
+    except Exception:
+        return ""
 
-    # Path A: Scanned / image-only PDF (no selectable text)
-    if not text.strip():
-        images_b64 = _render_pdf_pages_b64(path)
-        if images_b64:
-            vision_data = _extract_with_llm(image_b64_list=images_b64)
-            if vision_data:
-                vision_data.setdefault("currency", "USD")
-                vision_data["source_type"] = "pdf_vision_ocr"
-                vision_data["extraction_method"] = "Multimodal Vision OCR"
-                vision_data["file_path"] = str(path)
-                return _validate_invoice(vision_data)
 
-        return {
-            "success": False,
-            "is_malformed": True,
-            "needs_review": True,
-            "source_type": "pdf_scan_unreadable",
-            "extraction_method": "Scanned PDF (OCR required)",
-            "error": "No selectable text found (scanned/image PDF). Configure an LLM vision key or route to manual AP review.",
-            "file_path": str(path),
-        }
-
-    # Path B: Digital PDF — fast regex pass first
+def _parse_text_invoice(
+    text: str, path: Path, is_scanned: bool = False, source_label: str = "Digital PDF"
+) -> Dict[str, Any]:
+    """Parse extracted text (from PDF or OCR) into normalized invoice fields."""
     labels = {
         "invoice_number": r"(?:invoice\s*(?:number|no\.?|#)|invoice\s*id)\s*[:#-]\s*([^\n]+)",
-        "vendor_name": r"(?:^|\n)\s*(?:vendor|supplier|bill\s*from|remit\s*to)\s*[:#-]\s*([^\n]+)",
+        "vendor_name": r"(?:^|\n)\s*(?:vendor|wendor|supplier|bill\s*from|remit\s*to)\s*[:#-]\s*([^\n]+)",
         "invoice_date": r"invoice\s*date\s*[:#-]\s*([^\n]+)",
         "due_date": r"due\s*date\s*[:#-]\s*([^\n]+)",
         "po_number": r"\b(?:purchase\s*order|po)\s*(?:number|no\.?|#)\s*[:#-]\s*([^\n]+)",
@@ -150,7 +161,6 @@ def _read_pdf(path: Path) -> Dict[str, Any]:
         match = re.search(pattern, text, flags=re.IGNORECASE)
         if match:
             val = match.group(1).strip().strip("$")
-            # Strip template brackets like [INV-2026-0008] or [PO-2026-8841]
             if val.startswith("[") and val.endswith("]") and len(val) > 2:
                 val = val[1:-1].strip()
             extracted[key] = val
@@ -169,27 +179,115 @@ def _read_pdf(path: Path) -> Dict[str, Any]:
         s = val.strip()
         return len(s) < 2 or s.startswith(("/", ")", "(", "[", "{")) or "supplier legal name" in s.lower()
 
-    extraction_method = "Digital PDF (Structured Regex)"
-    # If key fields are missing or look like section headers/placeholders, enrich with LLM structured extraction
+    extraction_method = f"{source_label} (RapidOCR)" if is_scanned else f"{source_label} (Structured Regex)"
     if (
         _looks_invalid(extracted.get("vendor_name"))
         or not all(extracted.get(k) for k in ("invoice_number", "total_amount", "po_number"))
     ):
         llm_data = _extract_with_llm(text=text)
         if llm_data:
+            llm_usage = llm_data.pop("_llm_usage", None)
+            if llm_usage:
+                extracted["llm_usage"] = llm_usage
             for k, v in llm_data.items():
                 if v is not None and (not extracted.get(k) or (k == "vendor_name" and _looks_invalid(extracted.get(k)))):
                     if isinstance(v, str) and v.startswith("[") and v.endswith("]") and len(v) > 2:
                         v = v[1:-1].strip()
                     extracted[k] = v
-            extraction_method = "Digital PDF (LLM Structured Extraction)"
+            extraction_method = (
+                f"{source_label} (RapidOCR + LLM)"
+                if is_scanned
+                else f"{source_label} (LLM Structured Extraction)"
+            )
 
     extracted.setdefault("currency", "USD")
-    extracted["source_type"] = "pdf_text"
+    extracted["source_type"] = "pdf_ocr" if is_scanned else "pdf_text"
     extracted["extraction_method"] = extraction_method
     extracted["file_path"] = str(path)
     extracted["raw_text"] = text
     return _validate_invoice(extracted)
+
+
+def _read_image(path: Path) -> Dict[str, Any]:
+    """Extract structured invoice fields from a camera/scanned image (.png/.jpg/.webp)."""
+    img_bytes = path.read_bytes()
+    has_vision_key = any(os.getenv(k) for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"))
+    if has_vision_key:
+        b64 = base64.b64encode(img_bytes).decode("ascii")
+        vision_data = _extract_with_llm(image_b64_list=[b64])
+        if vision_data:
+            llm_usage = vision_data.pop("_llm_usage", None)
+            if llm_usage:
+                vision_data["llm_usage"] = llm_usage
+            vision_data.setdefault("currency", "USD")
+            vision_data["source_type"] = "image_vision_ocr"
+            vision_data["extraction_method"] = "Image (Multimodal Vision OCR)"
+            vision_data["file_path"] = str(path)
+            return _validate_invoice(vision_data)
+
+    try:
+        ocr = _get_ocr_engine()
+        result, _ = ocr(img_bytes)
+        lines = [str(item[1]) for item in (result or []) if len(item) >= 2 and item[1]]
+        text = "\n".join(lines)
+    except Exception as exc:
+        return {"success": False, "is_malformed": True, "needs_review": True, "error": f"Image OCR failed: {exc}", "file_path": str(path)}
+
+    if not text.strip():
+        return {
+            "success": False,
+            "is_malformed": True,
+            "needs_review": True,
+            "source_type": "image_unreadable",
+            "extraction_method": "Image (OCR unreadable)",
+            "error": "No readable text found in the uploaded image; manual AP review is required.",
+            "file_path": str(path),
+        }
+    return _parse_text_invoice(text, path, is_scanned=True, source_label="Camera/Scan Image")
+
+
+def _read_pdf(path: Path) -> Dict[str, Any]:
+    """Hybrid PDF invoice extraction: digital text, Vision OCR, and local RapidOCR."""
+    try:
+        text = _extract_pdf_text(path)
+    except ImportError:
+        return {
+            "success": False,
+            "is_malformed": True,
+            "error": "PDF support requires pdfplumber/pypdf. Install the dependencies in requirements.txt.",
+            "file_path": str(path),
+        }
+    except Exception as exc:
+        return {"success": False, "is_malformed": True, "error": f"Could not read PDF: {exc}", "file_path": str(path)}
+
+    is_scanned = False
+    if not text.strip():
+        is_scanned = True
+        has_vision_key = any(os.getenv(k) for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"))
+        if has_vision_key:
+            images_b64 = _render_pdf_pages_b64(path)
+            if images_b64:
+                vision_data = _extract_with_llm(image_b64_list=images_b64)
+                if vision_data:
+                    vision_data.setdefault("currency", "USD")
+                    vision_data["source_type"] = "pdf_vision_ocr"
+                    vision_data["extraction_method"] = "Scanned PDF (Multimodal Vision OCR)"
+                    vision_data["file_path"] = str(path)
+                    return _validate_invoice(vision_data)
+
+        text = _ocr_pdf_pages(path)
+        if not text.strip():
+            return {
+                "success": False,
+                "is_malformed": True,
+                "needs_review": True,
+                "source_type": "pdf_scan_unreadable",
+                "extraction_method": "Scanned PDF (OCR unreadable)",
+                "error": "No text could be extracted from this scanned PDF; manual AP review is required.",
+                "file_path": str(path),
+            }
+
+    return _parse_text_invoice(text, path, is_scanned=is_scanned, source_label="Scanned PDF" if is_scanned else "Digital PDF")
 
 
 def _validate_invoice(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -278,17 +376,20 @@ def read_invoice(file_path: str) -> Dict[str, Any]:
             "is_malformed": False
         }
 
-    if not resolved_path.is_file() or resolved_path.suffix.lower() not in {".json", ".pdf"}:
+    if not resolved_path.is_file() or resolved_path.suffix.lower() not in {".json", ".pdf", ".png", ".jpg", ".jpeg", ".webp"}:
         return {
             "success": False,
             "blocked": True,
-            "error": "Only JSON and PDF invoice files inside the configured invoice directory can be read.",
+            "error": "Only JSON, PDF, and image (.png, .jpg, .jpeg, .webp) invoice files inside the configured invoice directory can be read.",
             "is_malformed": False
         }
     file_path = str(resolved_path)
 
-    if resolved_path.suffix.lower() == ".pdf":
+    suffix = resolved_path.suffix.lower()
+    if suffix == ".pdf":
         return _read_pdf(resolved_path)
+    if suffix in {".png", ".jpg", ".jpeg", ".webp"}:
+        return _read_image(resolved_path)
 
     try:
         with open(file_path, "r") as f:

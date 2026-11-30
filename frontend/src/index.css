@@ -1,6 +1,10 @@
 @import "tailwindcss";
 
 @layer base {
+  html {
+    font-size: 17px;
+  }
+
   body {
     background-color: #F8FAFC;
     color: #172033;
@@ -13,7 +17,23 @@
   input:focus-visible,
   select:focus-visible,
   a:focus-visible {
-    outline: 2px solid #6366F1;
+    outline: 2px solid #111827;
     outline-offset: 2px;
   }
+}
+
+@keyframes floatDot {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  40% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+.floating-dot {
+  display: inline-block;
+  animation: floatDot 1.2s ease-in-out infinite;
 }

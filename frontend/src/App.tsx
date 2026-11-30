@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, X, XCircle } from 'lucide-react';
+import { CheckCircle2, PanelLeftClose, PanelLeftOpen, X, XCircle } from 'lucide-react';
 import type {
   ApprovalPrompt,
   ErpState,
@@ -19,8 +19,14 @@ import { ExecutionPipeline } from './components/ExecutionPipeline';
 import { DecisionPanel } from './components/DecisionPanel';
 import { AgentToolTrace } from './components/AgentToolTrace';
 import { RunHistory } from './components/RunHistory';
-import { ErpExplorer } from './components/ErpExplorer';
+import { ErpExplorer, type SectionKey } from './components/ErpExplorer';
 import { ConfirmResetModal } from './components/ConfirmResetModal';
+import { AuthModal } from './components/AuthModal';
+import { PaymentModal, type PaymentSuccessInfo, type PaymentTarget } from './components/PaymentModal';
+import { LoginView } from './components/LoginView';
+import { SettingsModal } from './components/SettingsModal';
+import { CommandBar } from './components/CommandBar';
+import { BatchQueuePanel } from './components/BatchQueuePanel';
 
 interface ToastState {
   type: 'success' | 'error';
@@ -28,7 +34,16 @@ interface ToastState {
 }
 
 export function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('afc_demo_auth') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [activeTab, setActiveTab] = useState<TabId>('live');
+  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(true);
+  const [erpSection, setErpSection] = useState<SectionKey>('purchase_orders');
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [invoices, setInvoices] = useState<InvoiceFile[]>([]);
   const [selectedFile, setSelectedFile] = useState<string>('tcs_INV-2026-4410.pdf');
@@ -55,13 +70,62 @@ export function App() {
   const [dataLoading, setDataLoading] = useState<boolean>(true);
   const [dataError, setDataError] = useState<string | null>(null);
 
-  // Reset & Toast state
+  // Reset, Auth, Settings, Payment & Toast state
   const [resetModalOpen, setResetModalOpen] = useState<boolean>(false);
   const [resetting, setResetting] = useState<boolean>(false);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [showTokenUsage, setShowTokenUsage] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('afc_show_tokens') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const toggleTokenUsage = useCallback(() => {
+    setShowTokenUsage((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('afc_show_tokens', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  const [paymentTarget, setPaymentTarget] = useState<PaymentTarget | null>(null);
+  const [paymentSuccess, setPaymentSuccess] = useState<PaymentSuccessInfo | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [paying, setPaying] = useState<boolean>(false);
+  const [paidRefs, setPaidRefs] = useState<Record<number, string>>({});
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const sseQueueRef = useRef<Array<() => void>>([]);
+  const sseDrainTimerRef = useRef<number | null>(null);
+
+  const enqueueSseUiUpdate = useCallback((fn: () => void) => {
+    sseQueueRef.current.push(fn);
+    if (sseDrainTimerRef.current !== null) return;
+
+    const drainNext = () => {
+      const next = sseQueueRef.current.shift();
+      if (!next) {
+        sseDrainTimerRef.current = null;
+        return;
+      }
+      next();
+      if (sseQueueRef.current.length > 0) {
+        sseDrainTimerRef.current = window.setTimeout(drainNext, 500);
+      } else {
+        sseDrainTimerRef.current = null;
+      }
+    };
+
+    // Show first event immediately, pace subsequent steps by 500ms for readability
+    drainNext();
+  }, []);
 
   const showToast = useCallback((type: ToastState['type'], message: string) => {
     setToast({ type, message });
@@ -102,24 +166,47 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    if (isAuthenticated) {
+      fetchData();
+    }
     return () => {
       eventSourceRef.current?.close();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (sseDrainTimerRef.current) window.clearTimeout(sseDrainTimerRef.current);
     };
-  }, [fetchData]);
+  }, [isAuthenticated, fetchData]);
 
   useEffect(() => {
-    if (activeTab === 'history' || activeTab === 'erp') {
+    if (isAuthenticated && (activeTab === 'history' || activeTab === 'erp')) {
       fetchData();
     }
-  }, [activeTab, fetchData]);
+  }, [isAuthenticated, activeTab, fetchData]);
+
+  const handleEnterDemo = async () => {
+    await fetch('/api/auth/demo', { method: 'POST' }).catch(() => null);
+    try {
+      window.sessionStorage.setItem('afc_demo_auth', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setIsAuthenticated(true);
+  };
+
+  const handleSignOut = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
+    try {
+      window.sessionStorage.removeItem('afc_demo_auth');
+    } catch {
+      // ignore storage errors
+    }
+    setIsAuthenticated(false);
+  };
 
   const handleFileUpload = async (file: File) => {
     setUploadError(null);
     const lower = file.name.toLowerCase();
-    if (!lower.endsWith('.pdf') && !lower.endsWith('.json')) {
-      setUploadError('Invalid file type. Please upload a .pdf or .json invoice.');
+    if (!/\.(pdf|json|png|jpe?g|webp)$/.test(lower)) {
+      setUploadError('Invalid file type. Please upload a .pdf, .png, .jpg, .webp, or .json invoice.');
       return;
     }
 
@@ -162,15 +249,27 @@ export function App() {
     setSelectedFile('tcs_INV-2026-4410.pdf');
   };
 
-  const startRun = async (overrideFilename?: string) => {
+  const startRun = async (overrideFilename?: string, overrideTask?: string) => {
     const targetFile = overrideFilename || selectedFile;
-    if (!targetFile) return;
+    if (!targetFile && !overrideTask) return;
 
     const taskText =
+      overrideTask?.trim() ||
       customTask.trim() ||
       `Process the invoice in ${targetFile} and explain the validation decision.`;
 
+    const priorContext =
+      overrideTask && runResult
+        ? `Previous query: "${runResult.final_response?.slice(0, 280) || runResult.reason || ''}"` +
+          (runResult.invoice?.file_path ? ` | File: ${String(runResult.invoice.file_path)}` : '')
+        : undefined;
+
     eventSourceRef.current?.close();
+    sseQueueRef.current = [];
+    if (sseDrainTimerRef.current) {
+      window.clearTimeout(sseDrainTimerRef.current);
+      sseDrainTimerRef.current = null;
+    }
     setIsRunning(true);
     setSteps([]);
     setRunResult(null);
@@ -189,6 +288,7 @@ export function App() {
         body: JSON.stringify({
           task: taskText,
           filename: targetFile,
+          context: priorContext,
           approval_threshold: threshold,
           auto_approve: autoApprove,
         }),
@@ -204,27 +304,36 @@ export function App() {
 
       es.addEventListener('step', (ev) => {
         const step: RunStep = JSON.parse(ev.data);
-        setSteps((prev) => [...prev, step]);
+        enqueueSseUiUpdate(() => {
+          setSteps((prev) => [...prev, step]);
+        });
       });
 
       es.addEventListener('approval_required', (ev) => {
-        setApprovalPrompt(JSON.parse(ev.data));
+        const payload = JSON.parse(ev.data);
+        enqueueSseUiUpdate(() => {
+          setApprovalPrompt(payload);
+        });
       });
 
       es.addEventListener('approval_resolved', () => {
-        setApprovalPrompt(null);
-        fetchData();
+        enqueueSseUiUpdate(() => {
+          setApprovalPrompt(null);
+          fetchData();
+        });
       });
 
       es.addEventListener('run_completed', (ev) => {
         const payload: RunCompletedPayload = JSON.parse(ev.data);
-        setRunResult(payload);
-        setIsRunning(false);
         es.close();
-        fetchData();
-        if (payload.success) {
-          showToast('success', `Invoice processed: ${payload.decision}`);
-        }
+        enqueueSseUiUpdate(() => {
+          setRunResult(payload);
+          setIsRunning(false);
+          fetchData();
+          if (payload.success) {
+            showToast('success', `Invoice processed: ${payload.decision}`);
+          }
+        });
       });
 
       es.onerror = () => {
@@ -256,6 +365,7 @@ export function App() {
       setRunResult(null);
       setSteps([]);
       setApprovalPrompt(null);
+      setPaidRefs({});
       setResetModalOpen(false);
       await fetchData();
       showToast('success', 'Demo database reset to clean seed state.');
@@ -266,119 +376,176 @@ export function App() {
     }
   };
 
+  const handleOpenPayment = (target: PaymentTarget) => {
+    setPaymentError(null);
+    setPaymentSuccess(null);
+    setPaymentTarget(target);
+  };
+
+  const handleConfirmPayment = async () => {
+    if (!paymentTarget) return;
+    setPaying(true);
+    setPaymentError(null);
+    try {
+      const res = await fetch(`/api/ledger/${paymentTarget.ledgerId}/pay`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Payment failed (HTTP ${res.status})`);
+      }
+      setPaidRefs((prev) => ({
+        ...prev,
+        [paymentTarget.ledgerId]: data.payment_reference,
+      }));
+      setPaymentSuccess({
+        paymentReference: data.payment_reference,
+        invoiceNumber: data.invoice_number,
+        vendorName: paymentTarget.vendorName,
+        amount: Number(data.amount ?? paymentTarget.amount),
+        currency: data.currency || paymentTarget.currency || 'USD',
+      });
+      setPaymentTarget(null);
+      await fetchData();
+      showToast(
+        'success',
+        `Payment completed for ${data.invoice_number} · Ref: ${data.payment_reference}`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to process simulated payment.';
+      setPaymentError(msg);
+      showToast('error', msg);
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  if (!isAuthenticated) {
+    return <LoginView onEnterDemo={handleEnterDemo} />;
+  }
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#172033]">
       <AppHeader
         activeTab={activeTab}
         onTabChange={setActiveTab}
+        onSelectErpSection={setErpSection}
         runCount={runs.length}
-        health={health}
-        isRunning={isRunning}
-        resetting={resetting}
-        onRequestReset={() => setResetModalOpen(true)}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenSettings={() => setSettingsModalOpen(true)}
+        onSignOut={handleSignOut}
       />
 
       <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-        {toast && (
-          <div
-            role="status"
-            className={`mb-5 flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs font-medium shadow-xs ${
-              toast.type === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-[#16A34A]'
-                : 'border-red-200 bg-red-50 text-[#DC2626]'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {toast.type === 'success' ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-              ) : (
-                <XCircle className="h-4 w-4 shrink-0" />
-              )}
-              <span>{toast.message}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              aria-label="Dismiss notification"
-              className="opacity-75 hover:opacity-100"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-
         {activeTab === 'live' && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
             {/* Left Column: Invoice Intake, Configuration & Document Preview */}
-            <div className="space-y-6 lg:col-span-5">
-              <section className="space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs sm:p-5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[#172033]">Invoice Intake</h2>
-                  <span className="text-[11px] text-[#64748B]">PDF / JSON</span>
-                </div>
+            {leftPanelOpen ? (
+              <div className="w-full space-y-6 lg:w-[34%] lg:shrink-0">
+                <section className="space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs sm:p-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold text-[#172033]">Invoice Intake</h2>
+                    <button
+                      type="button"
+                      onClick={() => setLeftPanelOpen(false)}
+                      title="Collapse intake panel"
+                      aria-label="Collapse intake panel"
+                      className="rounded-md p-1.5 text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#172033]"
+                    >
+                      <PanelLeftClose className="h-4 w-4" />
+                    </button>
+                  </div>
 
-                <InvoiceUpload
-                  uploadedFile={uploadedFile}
-                  uploading={uploading}
-                  uploadError={uploadError}
-                  disabled={isRunning}
-                  onUpload={handleFileUpload}
-                  onRemove={handleRemoveUpload}
-                />
+                  <InvoiceUpload
+                    uploadedFile={uploadedFile}
+                    uploading={uploading}
+                    uploadError={uploadError}
+                    disabled={isRunning}
+                    onUpload={handleFileUpload}
+                    onRemove={handleRemoveUpload}
+                  />
 
-                <SampleInvoiceSelector
-                  selectedFile={selectedFile}
-                  disabled={isRunning}
-                  onSelect={(file) => {
-                    setSelectedFile(file);
-                    setUploadedFile(null);
-                    setRunResult(null);
-                    setSteps([]);
-                    setApprovalPrompt(null);
-                  }}
-                />
+                  <SampleInvoiceSelector
+                    selectedFile={selectedFile}
+                    disabled={isRunning}
+                    onSelect={(file) => {
+                      setSelectedFile(file);
+                      setUploadedFile(null);
+                      setRunResult(null);
+                      setSteps([]);
+                      setApprovalPrompt(null);
+                    }}
+                  />
 
-                <InvoiceConfiguration
-                  invoices={invoices}
-                  selectedFile={selectedFile}
-                  threshold={threshold}
-                  autoApprove={autoApprove}
-                  customTask={customTask}
-                  disabled={isRunning}
-                  onSelectFile={(f) => {
-                    setSelectedFile(f);
-                    setUploadedFile(null);
-                  }}
-                  onThresholdChange={setThreshold}
-                  onAutoApproveChange={setAutoApprove}
-                  onCustomTaskChange={setCustomTask}
-                />
+                  <InvoiceConfiguration
+                    invoices={invoices}
+                    selectedFile={selectedFile}
+                    threshold={threshold}
+                    autoApprove={autoApprove}
+                    customTask={customTask}
+                    disabled={isRunning}
+                    onSelectFile={(f) => {
+                      setSelectedFile(f);
+                      setUploadedFile(null);
+                    }}
+                    onThresholdChange={setThreshold}
+                    onAutoApproveChange={setAutoApprove}
+                    onCustomTaskChange={setCustomTask}
+                  />
 
-                <AgentRunButton
-                  isRunning={isRunning}
-                  runResult={runResult}
-                  disabled={!selectedFile}
-                  onClick={() => startRun()}
-                />
-              </section>
+                  <AgentRunButton
+                    isRunning={isRunning}
+                    runResult={runResult}
+                    disabled={!selectedFile}
+                    onClick={() => startRun()}
+                  />
+                </section>
 
-              <DocumentPreview selectedFile={selectedFile} />
-            </div>
+                <DocumentPreview selectedFile={selectedFile} />
+              </div>
+            ) : (
+              <div className="flex shrink-0 flex-row items-center justify-between rounded-xl border border-[#E2E8F0] bg-white p-2 shadow-xs lg:w-12 lg:flex-col lg:py-3">
+                <button
+                  type="button"
+                  onClick={() => setLeftPanelOpen(true)}
+                  title="Expand intake & preview panel"
+                  aria-label="Expand intake & preview panel"
+                  className="rounded-lg p-2 text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#172033]"
+                >
+                  <PanelLeftOpen className="h-4 w-4" />
+                </button>
+                <span className="text-[11px] font-medium text-[#64748B] lg:hidden">
+                  {selectedFile}
+                </span>
+              </div>
+            )}
 
-            {/* Right Column: Execution Pipeline, Decision Results & Agent Activity */}
-            <div className="space-y-6 lg:col-span-7">
+            {/* Right Column: Command Bar, Execution Pipeline, Decision Results & Agent Activity */}
+            <div className="min-w-0 flex-1 space-y-6">
+              <CommandBar
+                isRunning={isRunning}
+                uploading={uploading}
+                onSubmitQuery={(q) => startRun(undefined, q)}
+                onAttachFile={handleFileUpload}
+              />
+
               <ExecutionPipeline
                 steps={steps}
                 isRunning={isRunning}
                 approvalPrompt={approvalPrompt}
                 runResult={runResult}
+                wideLayout={!leftPanelOpen}
               />
 
               <DecisionPanel
                 isRunning={isRunning}
+                steps={steps}
                 approvalPrompt={approvalPrompt}
                 runResult={runResult}
+                paidRefs={paidRefs}
+                showTokenUsage={showTokenUsage}
                 onApprove={handleApproval}
+                onPayNow={handleOpenPayment}
                 onViewInvoice={() => {
                   document
                     .getElementById('document-preview-section')
@@ -402,14 +569,50 @@ export function App() {
           </div>
         )}
 
+        {activeTab === 'batch' && (
+          <BatchQueuePanel
+            invoices={invoices}
+            threshold={threshold}
+            autoApprove={autoApprove}
+            modelName={health?.model_name}
+            showTokenUsage={showTokenUsage}
+            onRefreshData={fetchData}
+            onShowToast={showToast}
+          />
+        )}
+
         {activeTab === 'history' && (
-          <RunHistory runs={runs} loading={dataLoading} error={dataError} />
+          <RunHistory
+            runs={runs}
+            ledgerEntries={erpState?.ledger || []}
+            loading={dataLoading}
+            error={dataError}
+            onPayNow={handleOpenPayment}
+          />
         )}
 
         {activeTab === 'erp' && (
-          <ErpExplorer erpState={erpState} loading={dataLoading} />
+          <ErpExplorer
+            erpState={erpState}
+            loading={dataLoading}
+            activeSection={erpSection}
+            onSectionChange={setErpSection}
+            onPayNow={handleOpenPayment}
+          />
         )}
       </main>
+
+      <SettingsModal
+        open={settingsModalOpen}
+        health={health}
+        threshold={threshold}
+        isRunning={isRunning}
+        resetting={resetting}
+        showTokenUsage={showTokenUsage}
+        onToggleTokenUsage={toggleTokenUsage}
+        onClose={() => setSettingsModalOpen(false)}
+        onRequestReset={() => setResetModalOpen(true)}
+      />
 
       <ConfirmResetModal
         open={resetModalOpen}
@@ -417,6 +620,49 @@ export function App() {
         onCancel={() => setResetModalOpen(false)}
         onConfirm={handleConfirmReset}
       />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onSignOut={handleSignOut}
+      />
+
+      <PaymentModal
+        target={paymentTarget}
+        paying={paying}
+        paymentSuccess={paymentSuccess}
+        paymentError={paymentError}
+        onCancel={() => {
+          setPaymentTarget(null);
+          setPaymentSuccess(null);
+          setPaymentError(null);
+        }}
+        onConfirm={handleConfirmPayment}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 flex max-w-sm items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-3 text-xs font-medium text-[#172033] shadow-lg"
+        >
+          <div className="flex items-center gap-2.5">
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16A34A]" />
+            ) : (
+              <XCircle className="h-4 w-4 shrink-0 text-[#DC2626]" />
+            )}
+            <span>{toast.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="text-[#64748B] hover:text-[#172033]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

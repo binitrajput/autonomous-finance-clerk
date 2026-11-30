@@ -24,12 +24,13 @@ from tools.report import generate_report
 class AutonomousAgent:
     """Autonomous AI Task Worker for Finance & Accounting workflows."""
 
-    def __init__(self, model_name: str = None, max_steps: int = None):
+    def __init__(self, model_name: str = None, max_steps: int = None, mode: str = None):
         self.model_name = model_name or config.MODEL_NAME
         # Auto-prefix for Groq if GROQ_API_KEY is present and model doesn't already have groq/
         if os.getenv("GROQ_API_KEY") and not self.model_name.startswith("groq/") and ("gpt-oss" in self.model_name or "llama" in self.model_name or "qwen" in self.model_name):
             self.model_name = f"groq/{self.model_name}"
         self.max_steps = max_steps or config.MAX_STEPS
+        self.mode = (mode or config.AGENT_MODE).lower()
         self.tool_schemas = get_tool_schemas()
 
     def run(
@@ -43,9 +44,16 @@ class AutonomousAgent:
 
         # Check if an API key is configured for the active model
         has_api_key = self._check_api_credentials()
+        use_hybrid = has_api_key and self.mode == "hybrid" and "_llm_step" not in self.__dict__
+        intent_data: Optional[Dict[str, Any]] = None
 
         if verbose:
-            mode_desc = f"LLM Mode ({self.model_name})" if has_api_key else "Deterministic Heuristic Engine (Offline)"
+            if use_hybrid:
+                mode_desc = f"Hybrid Mode (1x LLM Intent: {self.model_name} + Deterministic Pipeline)"
+            elif has_api_key:
+                mode_desc = f"LLM ReAct Mode ({self.model_name})"
+            else:
+                mode_desc = "Deterministic Heuristic Engine (Offline)"
             print("\n" + "="*70)
             print(f"🤖 [AUTONOMOUS TASK WORKER INITIALIZED]")
             print(f"🎯 Objective: {task}")
@@ -63,21 +71,46 @@ class AutonomousAgent:
         finished = False
         llm_decisions = 0
         fallback_decisions = 0
+        hybrid_used = False
+        token_usage = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "llm_calls": 0,
+        }
+
+        if use_hybrid:
+            intent_data = self._parse_intent_llm(task, usage_out=token_usage)
+            if intent_data is not None:
+                llm_decisions = 1
+                hybrid_used = True
+                if verbose:
+                    print(f"🧠 Hybrid Intent Parsed (1 LLM call): {json.dumps(intent_data)}")
+            else:
+                has_api_key = False
 
         for step_idx in range(1, self.max_steps + 1):
             if verbose:
                 print(f"\n🔄 --- Step {step_idx}/{self.max_steps} ---")
 
-            # 1. Decide next action: either via LLM or via autonomous heuristic engine
-            if has_api_key:
+            # 1. Decide next action: Hybrid deterministic pipeline, ReAct LLM, or offline fallback
+            if hybrid_used:
+                decision = self._heuristic_step(task, memory, intent_data=intent_data)
+            elif has_api_key:
                 decision = self._llm_step(messages, task=task, memory=memory)
+                step_usage = decision.pop("_usage", None)
+                if isinstance(step_usage, dict):
+                    token_usage["prompt_tokens"] += int(step_usage.get("prompt_tokens", 0) or 0)
+                    token_usage["completion_tokens"] += int(step_usage.get("completion_tokens", 0) or 0)
+                    token_usage["total_tokens"] += int(step_usage.get("total_tokens", 0) or 0)
+                    token_usage["llm_calls"] += 1
                 if decision.pop("_fallback_to_heuristic", False):
                     has_api_key = False
                     fallback_decisions += 1
                 else:
                     llm_decisions += 1
             else:
-                decision = self._heuristic_step(task, memory)
+                decision = self._heuristic_step(task, memory, intent_data=intent_data)
                 fallback_decisions += 1
 
             # 2. Check if agent finished without tool calls
@@ -97,8 +130,39 @@ class AutonomousAgent:
                     print(f"⚙️ Tool Selected: `{tool_name}`")
                     print(f"📥 Arguments: {json.dumps(tool_args, indent=2)}")
  
+                # Guard: verify PO existence & limit before ever prompting human approval
+                if tool_name == "request_user_approval" and memory.facts.get("po_number") and memory.facts.get("total_amount") is not None:
+                    from tools.database import query_database as _qdb
+                    po_check = _qdb(
+                        "SELECT po_number, approved_amount, status FROM purchase_orders WHERE UPPER(po_number) = UPPER(?)",
+                        [str(memory.facts["po_number"]).strip()],
+                    )
+                    po_rows = po_check.get("rows") or []
+                    inv_amt = float(memory.facts["total_amount"])
+                    if not po_rows:
+                        final_text = f"Held for AP review: Purchase order {memory.facts['po_number']} was not found. No ledger entry was created."
+                        status = "REVIEW_REQUIRED"
+                        break
+                    po_row = po_rows[0]
+                    po_limit = float(po_row["approved_amount"])
+                    if inv_amt > po_limit:
+                        overrun = inv_amt - po_limit
+                        final_text = (
+                            f"Held for AP review: Invoice amount ${inv_amt:,.2f} exceeds "
+                            f"PO {po_row['po_number']} approved limit of ${po_limit:,.2f} "
+                            f"by ${overrun:,.2f}. PO amendment required; no ledger entry was created."
+                        )
+                        status = "REVIEW_REQUIRED"
+                        break
+
                 # ACT: Execute tool
                 tool_result = execute_tool(tool_name, tool_args)
+                if isinstance(tool_result, dict) and isinstance(tool_result.get("llm_usage"), dict):
+                    u = tool_result["llm_usage"]
+                    token_usage["prompt_tokens"] += int(u.get("prompt_tokens", 0) or 0)
+                    token_usage["completion_tokens"] += int(u.get("completion_tokens", 0) or 0)
+                    token_usage["total_tokens"] += int(u.get("total_tokens", 0) or 0)
+                    token_usage["llm_calls"] += int(u.get("llm_calls", 1) or 1)
                 tool_succeeded = tool_result.get("success", False)
                 if tool_name == "request_user_approval":
                     tool_succeeded = tool_succeeded and tool_result.get("approved", False)
@@ -140,11 +204,16 @@ class AutonomousAgent:
                         }
                     }]
                 })
+                llm_tool_result = (
+                    {k: v for k, v in tool_result.items() if k != "raw_text"}
+                    if isinstance(tool_result, dict)
+                    else tool_result
+                )
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call.get("id", f"call_{step_idx}"),
                     "name": tool_name,
-                    "content": json.dumps(tool_result)
+                    "content": json.dumps(llm_tool_result)
                 })
 
                 # If duplicate or malformed invoice or approval denied, handle early completion
@@ -171,6 +240,24 @@ class AutonomousAgent:
                     final_text = f"Halted: Invoice file access was blocked ({tool_result.get('error')}). No ledger entry created."
                     status = "ACCESS_BLOCKED"
                     break
+
+                if tool_name == "query_database" and tool_result.get("success"):
+                    invoice_amount = memory.facts.get("total_amount")
+                    for row in (tool_result.get("rows") or []):
+                        if isinstance(row, dict) and "approved_amount" in row and "po_number" in row and invoice_amount is not None:
+                            po_limit = float(row["approved_amount"])
+                            inv_amt = float(invoice_amount)
+                            if inv_amt > po_limit:
+                                overrun = inv_amt - po_limit
+                                final_text = (
+                                    f"Held for AP review: Invoice amount ${inv_amt:,.2f} exceeds "
+                                    f"PO {row.get('po_number')} approved limit of ${po_limit:,.2f} "
+                                    f"by ${overrun:,.2f}. PO amendment required; no ledger entry was created."
+                                )
+                                status = "REVIEW_REQUIRED"
+                                break
+                    if status == "REVIEW_REQUIRED":
+                        break
 
                 if tool_name == "insert_ledger_entry" and not tool_result.get("success"):
                     final_text = f"Held for AP review: {tool_result.get('error', 'Ledger validation failed.')}. No ledger entry was created."
@@ -199,7 +286,9 @@ class AutonomousAgent:
             ).strip()
 
         # 5. EVIDENCE & REPORT GENERATION
-        if llm_decisions and fallback_decisions:
+        if hybrid_used:
+            reasoning_source = "hybrid: LLM intent + deterministic pipeline"
+        elif llm_decisions and fallback_decisions:
             reasoning_source = "mixed: LLM and deterministic fallback"
         elif llm_decisions:
             reasoning_source = "LLM"
@@ -235,6 +324,7 @@ class AutonomousAgent:
             "steps": memory.get_all_steps_dict(),
             "facts": memory.facts,
             "reasoning": reasoning,
+            "token_usage": token_usage,
             "verification": verification,
             "evidence": evidence,
             "report": report_md
@@ -254,11 +344,14 @@ class AutonomousAgent:
             request_options["temperature"] = 0.0
 
         max_attempts = max(1, config.MAX_RETRIES)
+        response = None
+        last_error: Optional[Exception] = None
         for attempt in range(max_attempts):
             try:
                 response = litellm.completion(**request_options)
                 break
             except Exception as e:
+                last_error = e
                 error_text = str(e).lower()
                 exception_name = type(e).__name__.lower()
                 is_rate_limited = "429" in error_text or "ratelimit" in exception_name or "rate limit reached" in error_text
@@ -266,18 +359,25 @@ class AutonomousAgent:
                 if is_transient and attempt + 1 < max_attempts:
                     retry_delay = re.search(r"try again in\s+([\d.]+)\s*s", error_text)
                     if is_rate_limited and retry_delay:
-                        wait_seconds = min(max(1, math.ceil(float(retry_delay.group(1)))), 60)
+                        requested_wait = math.ceil(float(retry_delay.group(1)))
+                        if requested_wait > 3:
+                            # Don't stall live interactive runs for 15-60s; fall back cleanly.
+                            break
+                        wait_seconds = max(1, requested_wait)
                     else:
-                        wait_seconds = min(2 ** attempt, 4)
+                        wait_seconds = min(2 ** attempt, 2)
                     provider = self.model_name.split("/", 1)[0]
                     issue = "rate limited" if is_rate_limited else "temporarily unavailable"
                     print(f"⚠️ {provider} is {issue}; retrying in {wait_seconds}s ({attempt + 1}/{max_attempts - 1}).")
                     time.sleep(wait_seconds)
                     continue
-                print(f"⚠️ LLM call error: {str(e)}. Falling back to autonomous heuristic engine.")
-                decision = self._heuristic_step(task, memory)
-                decision["_fallback_to_heuristic"] = True
-                return decision
+                break
+
+        if response is None:
+            print(f"⚠️ LLM call error: {last_error}. Falling back to autonomous heuristic engine.")
+            decision = self._heuristic_step(task, memory)
+            decision["_fallback_to_heuristic"] = True
+            return decision
 
         msg = response.choices[0].message
         tool_calls = []
@@ -294,23 +394,95 @@ class AutonomousAgent:
 
         return {
             "content": getattr(msg, "content", ""),
-            "tool_calls": tool_calls
+            "tool_calls": tool_calls,
+            "_usage": self._extract_usage(response),
         }
 
-    def _heuristic_step(self, task: str, memory: Optional[WorkingMemory]) -> Dict[str, Any]:
-        """Autonomous heuristic decision engine for offline/deterministic execution."""
+    @staticmethod
+    def _extract_usage(response: Any) -> Dict[str, int]:
+        usage = getattr(response, "usage", None)
+        if usage is None:
+            return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        p_tok = int((usage.get("prompt_tokens") if isinstance(usage, dict) else getattr(usage, "prompt_tokens", 0)) or 0)
+        c_tok = int((usage.get("completion_tokens") if isinstance(usage, dict) else getattr(usage, "completion_tokens", 0)) or 0)
+        t_tok = int((usage.get("total_tokens") if isinstance(usage, dict) else getattr(usage, "total_tokens", 0)) or (p_tok + c_tok))
+        return {"prompt_tokens": p_tok, "completion_tokens": c_tok, "total_tokens": t_tok}
+
+    def _parse_intent_llm(self, task: str, usage_out: Optional[Dict[str, int]] = None) -> Optional[Dict[str, Any]]:
+        """Run 1 lightweight LLM call (no tool schemas) to extract structured AP intent."""
+        intent_prompt = (
+            "Extract the user's Accounts Payable intent as compact JSON with keys:\n"
+            '{"intent": "list_invoices" | "query_ledger" | "process_invoice", '
+            '"vendor_hint": "", "file_hint": "", "sql_query": ""}\n'
+            "Rules:\n"
+            "- Use list_invoices when user wants to list/show available invoice files.\n"
+            "- Use query_ledger for read-only DB/ledger questions (count, total, unpaid, vendors, POs); "
+            "provide a valid SQLite SELECT query on tables: ledger(id,invoice_number,vendor_id,po_number,amount,currency,due_date,status,entered_by,entered_at,notes), "
+            "vendors(id,name,tax_id,status), purchase_orders(id,po_number,vendor_id,approved_amount,status).\n"
+            "- Use process_invoice when user wants to find, read, or process an invoice.\n"
+            "Return ONLY valid JSON."
+        )
+        request_options: Dict[str, Any] = {
+            "model": self.model_name,
+            "messages": [
+                {"role": "system", "content": intent_prompt},
+                {"role": "user", "content": task},
+            ],
+            "api_key": self._api_key_for_model(),
+            "timeout": config.LLM_TIMEOUT_SECONDS,
+            "max_tokens": 180,
+        }
+        if "gemini-3" not in self.model_name.lower():
+            request_options["temperature"] = 0.0
+
+        try:
+            response = litellm.completion(**request_options)
+            if usage_out is not None:
+                u = self._extract_usage(response)
+                usage_out["prompt_tokens"] += u["prompt_tokens"]
+                usage_out["completion_tokens"] += u["completion_tokens"]
+                usage_out["total_tokens"] += u["total_tokens"]
+                usage_out["llm_calls"] += 1
+            raw = (response.choices[0].message.content or "").strip()
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            if not match:
+                return None
+            parsed = json.loads(match.group(0))
+            if not isinstance(parsed, dict):
+                return None
+            return parsed
+        except Exception as e:
+            print(f"⚠️ Hybrid intent LLM call failed ({e}); falling back to deterministic rules.")
+            return None
+
+    def _heuristic_step(
+        self,
+        task: str,
+        memory: Optional[WorkingMemory],
+        intent_data: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Deterministic AP workflow engine, optionally guided by LLM-parsed intent."""
         task_lower = task.lower()
         steps = memory.steps if memory else []
         tools_called = [s.tool for s in steps]
+        intent = (intent_data or {}).get("intent", "")
+        vendor_hint = str((intent_data or {}).get("vendor_hint") or "").strip()
+        file_hint = str((intent_data or {}).get("file_hint") or "").strip()
+        sql_hint = str((intent_data or {}).get("sql_query") or "").strip()
 
         # A request to list invoice files is a read-only discovery task, not a
         # request to inspect pending ledger entries or process an invoice.
-        if "invoice" in task_lower and any(w in task_lower for w in ["list", "show", "available"]):
+        is_list_invoices = intent == "list_invoices" or (
+            not intent
+            and "invoice" in task_lower
+            and any(w in task_lower for w in ["list", "show", "available"])
+        )
+        if is_list_invoices:
             if "search_invoices" not in tools_called:
                 return {
                     "tool_calls": [{
                         "name": "search_invoices",
-                        "arguments": {"query": ""}
+                        "arguments": {"query": file_hint or ""}
                     }]
                 }
             search_step = next(s for s in reversed(steps) if s.tool == "search_invoices")
@@ -328,32 +500,43 @@ class AutonomousAgent:
             return {"content": "\n".join(lines)}
 
         # Scenario A: Analytical Query (e.g. "How many unpaid invoices...")
-        if any(w in task_lower for w in ["how many", "count", "show all", "list", "total unpaid"]):
+        is_analytical = intent == "query_ledger" or (
+            not intent
+            and any(w in task_lower for w in ["how many", "count", "show all", "list", "total unpaid"])
+        )
+        if is_analytical:
+            safe_sql = (
+                sql_hint
+                if sql_hint.upper().lstrip().startswith("SELECT ")
+                else "SELECT * FROM ledger WHERE status = 'pending'"
+            )
             if "query_database" not in tools_called:
                 return {
                     "tool_calls": [{
                         "name": "query_database",
-                        "arguments": {"query": "SELECT * FROM ledger WHERE status = 'pending'"}
+                        "arguments": {"query": safe_sql}
                     }]
                 }
             last_query = next((s.result for s in reversed(steps) if s.tool == "query_database"), {})
             count = last_query.get("count", 0)
             rows = last_query.get("rows", [])
-            total = sum(r.get("amount", 0) for r in rows)
-            return {"content": f"Found {count} pending invoices in the ledger totaling ${total:,.2f} USD."}
+            if "ledger" in safe_sql.lower() and (not rows or (isinstance(rows[0], dict) and "amount" in rows[0])):
+                total = sum(float(r.get("amount") or 0) for r in rows)
+                return {"content": f"Found {count} pending invoices in the ledger totaling ${total:,.2f} USD."}
+            return {"content": f"Query returned {count} record(s): {json.dumps(rows[:10])}"}
 
         # Scenario B: Invoice Processing Flow
         # Step 1: Search invoices
         if "search_invoices" not in tools_called:
-            vendor_hint = ""
-            for v in ["acme", "globex", "initech", "umbrella", "wayne"]:
-                if v in task_lower:
-                    vendor_hint = v
-                    break
+            if not vendor_hint:
+                for v in ["acme", "globex", "initech", "umbrella", "wayne", "raymond", "tata", "mahindra", "blue dart"]:
+                    if v in task_lower:
+                        vendor_hint = v
+                        break
             return {
                 "tool_calls": [{
                     "name": "search_invoices",
-                    "arguments": {"vendor_name": vendor_hint, "query": task}
+                    "arguments": {"vendor_name": vendor_hint, "query": file_hint or task}
                 }]
             }
 
@@ -404,8 +587,11 @@ class AutonomousAgent:
                 }]
             }
 
-        db_step = next(s for s in reversed(steps) if s.tool == "query_database")
-        if not db_step.result.get("success"):
+        db_step = next(
+            (s for s in steps if s.tool == "query_database" and "vendors" in str(s.arguments.get("query", "")).lower()),
+            None,
+        )
+        if not db_step or not db_step.result.get("success"):
             return {
                 "tool_calls": [{
                     "name": "query_database",
@@ -426,6 +612,22 @@ class AutonomousAgent:
         if not matched_vendors:
             return {"content": f"Vendor '{vendor_name}' could not be identified in company database."}
         vendor_id = matched_vendors[0]["id"]
+
+        # Step 4b: Query purchase_orders if PO number is present before requesting approval
+        po_num = inv_data.get("po_number")
+        if po_num and not any(
+            s.tool == "query_database" and "purchase_orders" in str(s.arguments.get("query", "")).lower()
+            for s in steps
+        ):
+            return {
+                "tool_calls": [{
+                    "name": "query_database",
+                    "arguments": {
+                        "query": "SELECT * FROM purchase_orders WHERE UPPER(po_number) = UPPER(?)",
+                        "params": [po_num],
+                    }
+                }]
+            }
 
         # Step 5: Approval if > $1000
         if amount > config.APPROVAL_THRESHOLD and "request_user_approval" not in tools_called:

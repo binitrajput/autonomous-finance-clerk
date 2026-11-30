@@ -35,7 +35,7 @@ export function AgentRunButton({
       type="button"
       onClick={onClick}
       disabled={isRunning || disabled}
-      className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#111827] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1F2937] disabled:cursor-not-allowed disabled:opacity-65"
+      className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#111827] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition hover:bg-[#1F2937] disabled:cursor-not-allowed disabled:opacity-65"
     >
       <Icon className={`h-4 w-4 ${isRunning ? 'animate-spin' : ''}`} />
       <span>{label}</span>

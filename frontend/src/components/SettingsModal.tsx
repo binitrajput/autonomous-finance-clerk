@@ -1,0 +1,139 @@
+import { Cpu, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
+import type { HealthInfo } from '../types';
+
+interface SettingsModalProps {
+  open: boolean;
+  health: HealthInfo | null;
+  threshold: number;
+  isRunning: boolean;
+  resetting: boolean;
+  showTokenUsage: boolean;
+  onToggleTokenUsage: () => void;
+  onClose: () => void;
+  onRequestReset: () => void;
+}
+
+export function SettingsModal({
+  open,
+  health,
+  threshold,
+  isRunning,
+  resetting,
+  showTokenUsage,
+  onToggleTokenUsage,
+  onClose,
+  onRequestReset,
+}: SettingsModalProps) {
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+    >
+      <div className="w-full max-w-md rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
+        <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#111827] text-white">
+              <SlidersHorizontal className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 id="settings-modal-title" className="text-sm font-semibold text-[#172033]">
+                System Settings
+              </h2>
+              <p className="text-[11px] text-[#64748B]">
+                AI engine configuration and demo database controls
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#172033]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-3 text-xs">
+          <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[#64748B]">
+                <Cpu className="h-3.5 w-3.5" /> Active AI Model
+              </span>
+              <span className="font-mono font-medium text-[#172033]">
+                {health?.has_api_key ? health.model_name : 'Deterministic Engine'}
+              </span>
+            </div>
+            <div className="mt-2.5 flex items-center justify-between border-t border-[#E2E8F0] pt-2.5">
+              <span className="text-[#64748B]">Approval Threshold</span>
+              <span className="font-semibold text-[#172033]">
+                ${threshold.toLocaleString()}
+              </span>
+            </div>
+            <div className="mt-2.5 flex items-center justify-between border-t border-[#E2E8F0] pt-2.5">
+              <div>
+                <span className="block font-medium text-[#172033]">Show Live Token Usage</span>
+                <span className="text-[11px] text-[#64748B]">
+                  Display per-run &amp; batch LLM token metrics
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showTokenUsage}
+                onClick={onToggleTokenUsage}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  showTokenUsage ? 'bg-[#111827]' : 'bg-[#CBD5E1]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    showTokenUsage ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#E2E8F0] p-3.5">
+            <p className="font-semibold text-[#172033]">Demo Database</p>
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Restore all vendors, purchase orders, ledger entries, and run history back to the
+              initial seed state.
+            </p>
+            <button
+              type="button"
+              disabled={resetting || isRunning}
+              onClick={() => {
+                onClose();
+                onRequestReset();
+              }}
+              className="group mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#172033] transition hover:border-red-200 hover:bg-red-50 hover:text-[#DC2626] disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-[#64748B] transition-colors group-hover:text-[#DC2626] ${
+                  resetting ? 'animate-spin' : ''
+                }`}
+              />
+              <span>Reset Demo Database</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-[#111827] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1F2937]"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

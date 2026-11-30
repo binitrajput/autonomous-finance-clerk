@@ -226,7 +226,7 @@ def test_11_rate_limit_retry_honors_provider_wait_time(monkeypatch):
     def completion(**_kwargs):
         attempts.append(True)
         if len(attempts) == 1:
-            raise RateLimitError("Rate limit reached. Please try again in 7.5975s.")
+            raise RateLimitError("Rate limit reached. Please try again in 1.5975s.")
         message = SimpleNamespace(content="Done", tool_calls=None)
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
@@ -238,7 +238,7 @@ def test_11_rate_limit_retry_honors_provider_wait_time(monkeypatch):
     decision = agent._llm_step([{"role": "user", "content": "hello"}], task="hello", memory=WorkingMemory())
 
     assert len(attempts) == 2
-    assert sleeps == [8]
+    assert sleeps == [2]
     assert decision["content"] == "Done"
 
 
@@ -337,3 +337,76 @@ def test_15_ledger_write_enforces_amount_vendor_and_purchase_order_rules(monkeyp
     ).fetchone()[0]
     conn.close()
     assert count == 0
+
+
+def test_16_hybrid_mode_uses_single_intent_call_and_tracks_tokens(monkeypatch):
+    """Hybrid mode makes 1 lightweight LLM call and tracks prompt/completion tokens."""
+    calls = []
+
+    def completion(**_kwargs):
+        calls.append(True)
+        message = SimpleNamespace(
+            content='{"intent":"query_ledger","vendor_hint":"","file_hint":"","sql_query":"SELECT * FROM ledger WHERE status = \'pending\'"}'
+        )
+        usage = SimpleNamespace(prompt_tokens=110, completion_tokens=25, total_tokens=135)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=usage)
+
+    monkeypatch.setattr(agent_core.litellm, "completion", completion)
+    agent = AutonomousAgent(model_name="groq/openai/gpt-oss-20b", mode="hybrid")
+    monkeypatch.setattr(agent, "_check_api_credentials", lambda: True)
+
+    result = agent.run("How many pending invoices are in the ledger?", verbose=False)
+
+    assert result["success"] is True
+    assert len(calls) == 1
+    assert result["reasoning"]["source"] == "hybrid: LLM intent + deterministic pipeline"
+    assert result["reasoning"]["llm_decisions"] == 1
+    assert result["token_usage"] == {
+        "prompt_tokens": 110,
+        "completion_tokens": 25,
+        "total_tokens": 135,
+        "llm_calls": 1,
+    }
+
+
+def test_17_batch_queue_non_blocking_park_and_resume():
+    """Batch queue parks >threshold invoices without blocking <=threshold items."""
+    import time
+    from fastapi.testclient import TestClient
+    from api.server import app
+
+    client = TestClient(app)
+    resp = client.post(
+        "/api/batch/start",
+        json={
+            "filenames": [
+                "acme_corp_INV-2024-0042.json",
+                "globex_INV-2024-0078.json",
+                "duplicate_invoice.json",
+            ],
+            "model_name": "Deterministic Engine",
+            "approval_threshold": 1000.0,
+            "auto_approve": False,
+        },
+    )
+    assert resp.status_code == 200
+    batch_id = resp.json()["batch_id"]
+
+    batch = {}
+    for _ in range(50):
+        batch = client.get(f"/api/batch/{batch_id}").json()
+        if batch.get("completed"):
+            break
+        time.sleep(0.1)
+
+    items = {item["filename"]: item for item in batch["items"]}
+    assert items["acme_corp_INV-2024-0042.json"]["status"] == "WAITING_FOR_APPROVAL"
+    assert items["globex_INV-2024-0078.json"]["status"] == "COMPLETED"
+    assert items["duplicate_invoice.json"]["status"] == "DUPLICATE_BLOCKED"
+
+    acme_id = items["acme_corp_INV-2024-0042.json"]["item_id"]
+    decided = client.post(f"/api/batch/{batch_id}/items/{acme_id}/decide", json={"approved": True})
+    assert decided.status_code == 200
+    items_after = {item["filename"]: item for item in decided.json()["items"]}
+    assert items_after["acme_corp_INV-2024-0042.json"]["status"] == "COMPLETED"
+    assert items_after["acme_corp_INV-2024-0042.json"]["ledger_entry_id"] is not None

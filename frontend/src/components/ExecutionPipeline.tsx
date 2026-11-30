@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -6,6 +7,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ApprovalPrompt, RunCompletedPayload, RunStep } from '../types';
+import { formatCurrency } from '../utils/format';
 
 export type StageState = 'pending' | 'processing' | 'completed' | 'failed' | 'review_required';
 
@@ -53,6 +55,44 @@ interface ExecutionPipelineProps {
   isRunning: boolean;
   approvalPrompt: ApprovalPrompt | null;
   runResult: RunCompletedPayload | null;
+  wideLayout?: boolean;
+}
+
+function getStageFact(stageId: string, steps: RunStep[], runResult: RunCompletedPayload | null): string | null {
+  if (stageId === 'ingest') {
+    const read = steps.find((s) => s.tool === 'read_invoice');
+    if (!read) return null;
+    if (!read.result?.success) return 'Needs review / malformed';
+    const invNo = read.result?.invoice_number;
+    const amt = read.result?.total_amount;
+    if (invNo && amt != null) return `${String(invNo)} · ${formatCurrency(Number(amt))}`;
+    return invNo ? String(invNo) : null;
+  }
+  if (stageId === 'validate') {
+    const dup = steps.find((s) => s.tool === 'check_duplicate');
+    if (dup?.result?.is_duplicate) return 'Duplicate detected';
+    const qdb = [...steps].reverse().find((s) => s.tool === 'query_database' && s.status === 'success');
+    if (dup?.status === 'success' && qdb) return 'Unique · ERP matched';
+    if (dup?.status === 'success') return 'No duplicate found';
+    return null;
+  }
+  if (stageId === 'approval') {
+    const app = steps.find((s) => s.tool === 'request_user_approval');
+    if (app) return app.result?.approved ? 'Approved' : 'Declined';
+    if (runResult?.success) return 'Auto-approved';
+    return null;
+  }
+  if (stageId === 'ledger') {
+    const ver = steps.find((s) => s.tool === 'verify_ledger_entry' && s.status === 'success');
+    const ins = steps.find((s) => s.tool === 'insert_ledger_entry');
+    if (ver) {
+      const lid = ins?.result?.ledger_entry_id ?? ins?.result?.id;
+      return lid ? `Ledger #${String(lid)} verified` : 'Entry verified';
+    }
+    if (ins && ins.status === 'error') return 'Held · Not posted';
+    return null;
+  }
+  return null;
 }
 
 function deriveStageStates(
@@ -77,14 +117,12 @@ function deriveStageStates(
         if (runResult?.status === 'REVIEW_REQUIRED') return 'review_required';
         return 'failed';
       }
-      // Special case: read_invoice returned needs_review
       if (
         stage.id === 'ingest' &&
         matched.some((m) => m.tool === 'read_invoice' && m.result?.needs_review)
       ) {
         return 'review_required';
       }
-      // If run is still active and this is the latest stage touched, show processing until next stage starts
       const laterStageHasSteps = STAGES.slice(idx + 1).some((later) =>
         steps.some((s) => later.tools.includes(s.tool))
       );
@@ -95,7 +133,6 @@ function deriveStageStates(
       return 'completed';
     }
 
-    // No steps in this stage yet
     if (isRunning && !activeStageFound) {
       const prevStageCompleted =
         idx === 0 ||
@@ -106,7 +143,6 @@ function deriveStageStates(
       }
     }
 
-    // If run finished without reaching this stage (e.g., auto-approved under threshold)
     if (runResult?.success && stage.id === 'approval') {
       return 'completed';
     }
@@ -137,28 +173,28 @@ const STATE_STYLES: Record<
     iconColor: 'text-[#94A3B8]',
   },
   processing: {
-    card: 'border-indigo-300 bg-indigo-50/40',
-    badge: 'bg-indigo-100 text-[#6366F1]',
+    card: 'border-[#CBD5E1] bg-white',
+    badge: 'bg-[#F1F5F9] text-[#111827]',
     label: 'Processing',
-    iconColor: 'text-[#6366F1]',
+    iconColor: 'text-[#111827]',
   },
   completed: {
-    card: 'border-emerald-200 bg-emerald-50/40',
-    badge: 'bg-emerald-100 text-[#16A34A]',
+    card: 'border-[#E2E8F0] bg-white',
+    badge: 'bg-emerald-50 text-[#16A34A]',
     label: 'Completed',
     iconColor: 'text-[#16A34A]',
   },
   failed: {
-    card: 'border-red-200 bg-red-50/50',
-    badge: 'bg-red-100 text-[#DC2626]',
+    card: 'border-[#E2E8F0] bg-white',
+    badge: 'bg-red-50 text-[#DC2626]',
     label: 'Failed',
     iconColor: 'text-[#DC2626]',
   },
   review_required: {
-    card: 'border-amber-300 bg-amber-50/60',
-    badge: 'bg-amber-100 text-[#D97706]',
+    card: 'border-[#E2E8F0] bg-white',
+    badge: 'bg-slate-100 text-[#475569]',
     label: 'Requires Review',
-    iconColor: 'text-[#D97706]',
+    iconColor: 'text-[#64748B]',
   },
 };
 
@@ -167,46 +203,104 @@ export function ExecutionPipeline({
   isRunning,
   approvalPrompt,
   runResult,
+  wideLayout = false,
 }: ExecutionPipelineProps) {
   const states = deriveStageStates(steps, isRunning, approvalPrompt, runResult);
+  const [elapsedSec, setElapsedSec] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    const start = Date.now();
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 500);
+    return () => {
+      window.clearInterval(id);
+      setElapsedSec(Math.max(1, Math.round((Date.now() - start) / 1000)));
+    };
+  }, [isRunning]);
+
+  const activeTool = isRunning && steps.length > 0 ? steps[steps.length - 1].tool : null;
 
   return (
     <section className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs sm:p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-[#172033]">Execution Pipeline</h2>
-        <span className="text-xs text-[#64748B]">
-          {isRunning
-            ? 'Executing stages...'
-            : runResult
-            ? `Finished (${runResult.steps.length} steps)`
-            : 'Ready to run'}
-        </span>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-[#172033]">Execution Pipeline</h2>
+          {isRunning && activeTool && (
+            <span className="rounded bg-[#F1F5F9] px-2 py-0.5 font-mono text-[11px] text-[#64748B]">
+              {activeTool}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-[#64748B]">
+          {elapsedSec !== null && (isRunning || runResult) && (
+            <span className="font-mono text-[11px] text-[#172033]">
+              {elapsedSec}s
+            </span>
+          )}
+          <span>
+            {isRunning
+              ? 'Executing stages...'
+              : runResult
+              ? `Finished (${runResult.steps.length} steps)`
+              : 'Ready to run'}
+          </span>
+        </div>
       </div>
 
-      {/* Connected horizontal stepper on desktop, vertical on mobile */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4 sm:gap-2">
+      {/* Connected horizontal stepper: wider spacing & longer arrows when left panel is collapsed */}
+      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-4 ${wideLayout ? 'sm:gap-20' : 'sm:gap-10'}`}>
         {STAGES.map((stage, idx) => {
           const st = states[idx];
           const style = STATE_STYLES[st];
+          const fact = getStageFact(stage.id, steps, runResult);
 
           return (
             <div key={stage.id} className="relative flex flex-col">
-              {/* Desktop horizontal connector */}
+              {/* Desktop horizontal connector: single clean SVG arrow */}
               {idx < STAGES.length - 1 && (
                 <div
                   aria-hidden="true"
-                  className={`hidden sm:block absolute left-[calc(100%-4px)] top-6 z-0 h-0.5 w-3 ${
-                    st === 'completed' ? 'bg-emerald-300' : 'bg-[#E2E8F0]'
+                  className={`pointer-events-none absolute top-1/2 z-0 hidden -translate-y-1/2 items-center justify-center sm:flex ${
+                    wideLayout ? '-right-20 w-20' : '-right-10 w-10'
                   }`}
-                />
+                >
+                  <svg
+                    viewBox={wideLayout ? '0 0 80 12' : '0 0 40 12'}
+                    className={`h-3 w-full ${
+                      st === 'completed' ? 'text-[#94A3B8]' : 'text-[#CBD5E1]'
+                    }`}
+                    fill="none"
+                  >
+                    <line
+                      x1="0"
+                      y1="6"
+                      x2={wideLayout ? '76' : '36'}
+                      y2="6"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                    />
+                    <path
+                      d={wideLayout ? 'M72 2L77 6L72 10' : 'M32 2L37 6L32 10'}
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
               )}
 
               <div
-                className={`relative z-10 flex h-full flex-col justify-between rounded-lg border p-3 transition ${style.card}`}
+                className={`relative z-10 flex h-full flex-col justify-between rounded-lg border transition ${
+                  wideLayout ? 'min-h-[168px] p-4' : 'p-3'
+                } ${style.card}`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-[#64748B]">
-                    Step {stage.number}
+                  <span className="font-mono text-[11px] font-semibold text-[#64748B]">
+                    0{stage.number}
                   </span>
                   {st === 'completed' && (
                     <CheckCircle2 className={`h-4 w-4 shrink-0 ${style.iconColor}`} />
@@ -228,7 +322,7 @@ export function ExecutionPipeline({
                 <div className="mt-2">
                   <p className="text-xs font-semibold text-[#172033]">{stage.label}</p>
                   <p className="mt-0.5 text-[11px] leading-snug text-[#64748B]">
-                    {stage.description}
+                    {fact || stage.description}
                   </p>
                 </div>
 

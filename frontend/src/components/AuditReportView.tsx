@@ -84,7 +84,7 @@ export function AuditReportView({ markdown }: AuditReportViewProps) {
       blocks.push(
         <blockquote
           key={i}
-          className="rounded-lg border-l-2 border-[#4F46E5] bg-[#F8FAFC] px-3 py-2 text-xs text-[#172033]"
+          className="rounded-lg border-l-2 border-[#111827] bg-[#F8FAFC] px-3 py-2 text-xs text-[#172033]"
         >
           {renderInline(line.slice(2))}
         </blockquote>
@@ -151,7 +151,7 @@ export function AuditReportView({ markdown }: AuditReportViewProps) {
         <ul key={`ul-${i}`} className="space-y-1.5 rounded-lg bg-[#F8FAFC] p-3 text-xs text-[#172033]">
           {listItems.map((item, idx) => (
             <li key={idx} className="flex items-start gap-2">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#4F46E5]" />
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#111827]" />
               <span>{renderInline(item)}</span>
             </li>
           ))}

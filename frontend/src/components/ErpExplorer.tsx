@@ -1,29 +1,38 @@
 import { useMemo, useState } from 'react';
-import { Database, Search } from 'lucide-react';
+import { CheckCircle2, CreditCard, Database, Search } from 'lucide-react';
 import type { ErpState } from '../types';
 import { formatLocalTime } from '../utils/format';
+import type { PaymentTarget } from './PaymentModal';
+
+export type SectionKey = 'purchase_orders' | 'ledger' | 'vendors' | 'approval_events';
 
 interface ErpExplorerProps {
   erpState: ErpState | null;
   loading: boolean;
+  activeSection: SectionKey;
+  onSectionChange: (section: SectionKey) => void;
+  onPayNow: (target: PaymentTarget) => void;
 }
 
-type SectionKey = 'all' | 'purchase_orders' | 'ledger' | 'vendors' | 'approval_events';
-
-export function ErpExplorer({ erpState, loading }: ErpExplorerProps) {
+export function ErpExplorer({
+  erpState,
+  loading,
+  activeSection,
+  onSectionChange,
+  onPayNow,
+}: ErpExplorerProps) {
   const [search, setSearch] = useState('');
-  const [sectionFilter, setSectionFilter] = useState<SectionKey>('all');
 
   const sections = useMemo(() => {
     if (!erpState) return [];
-    const all: Array<{ key: Exclude<SectionKey, 'all'>; title: string; rows: Array<Record<string, unknown>> }> = [
+    const all: Array<{ key: SectionKey; title: string; rows: Array<Record<string, unknown>> }> = [
       { key: 'purchase_orders', title: 'Purchase Orders', rows: erpState.purchase_orders },
       { key: 'ledger', title: 'AP Ledger Entries', rows: erpState.ledger },
       { key: 'vendors', title: 'Approved Vendors', rows: erpState.vendors },
       { key: 'approval_events', title: 'Approval Audit Trail', rows: erpState.approval_events },
     ];
-    return sectionFilter === 'all' ? all : all.filter((s) => s.key === sectionFilter);
-  }, [erpState, sectionFilter]);
+    return all.filter((s) => s.key === activeSection);
+  }, [erpState, activeSection]);
 
   const filterRows = (rows: Array<Record<string, unknown>>) => {
     const q = search.trim().toLowerCase();
@@ -45,31 +54,39 @@ export function ErpExplorer({ erpState, loading }: ErpExplorerProps) {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter vendors, PO numbers, invoices..."
             aria-label="Filter ERP records"
-            className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#172033] placeholder:text-[#94A3B8] focus:border-[#4F46E5] focus:bg-white"
+            className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#172033] placeholder:text-[#94A3B8] focus:border-[#111827] focus:bg-white"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              ['all', 'All Tables'],
-              ['purchase_orders', 'Purchase Orders'],
-              ['ledger', 'AP Ledger'],
-              ['vendors', 'Vendors'],
-              ['approval_events', 'Approval Trail'],
+              ['purchase_orders', 'Purchase Orders', erpState?.purchase_orders.length ?? 0],
+              ['ledger', 'AP Ledger', erpState?.ledger.length ?? 0],
+              ['vendors', 'Vendors', erpState?.vendors.length ?? 0],
+              ['approval_events', 'Approval Trail', erpState?.approval_events.length ?? 0],
             ] as const
-          ).map(([key, label]) => (
+          ).map(([key, label, count]) => (
             <button
               key={key}
               type="button"
-              onClick={() => setSectionFilter(key)}
-              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
-                sectionFilter === key
+              onClick={() => onSectionChange(key)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                activeSection === key
                   ? 'bg-[#111827] text-white'
                   : 'bg-[#F1F5F9] text-[#64748B] hover:text-[#172033]'
               }`}
             >
-              {label}
+              <span>{label}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${
+                  activeSection === key
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[#E2E8F0] text-[#172033]'
+                }`}
+              >
+                {count}
+              </span>
             </button>
           ))}
         </div>
@@ -107,7 +124,7 @@ export function ErpExplorer({ erpState, loading }: ErpExplorerProps) {
                   {rows.length}
                 </span>
               </div>
-              <div className="max-h-80 overflow-x-auto overflow-y-auto">
+              <div className="overflow-x-auto">
                 {rows.length === 0 ? (
                   <p className="p-6 text-center text-xs text-[#64748B]">
                     No matching records found.
@@ -121,18 +138,55 @@ export function ErpExplorer({ erpState, loading }: ErpExplorerProps) {
                             {col}
                           </th>
                         ))}
+                        {section.key === 'ledger' && (
+                          <th className="whitespace-nowrap px-4 py-2.5 text-right font-semibold">
+                            Action
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0]">
-                      {rows.map((row, idx) => (
-                        <tr key={idx} className="transition hover:bg-[#F8FAFC]">
-                          {Object.values(row).map((val, cIdx) => (
-                            <td key={cIdx} className="px-4 py-2.5 text-[#172033]">
-                              {formatLocalTime(val)}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
+                      {rows.map((row, idx) => {
+                        const rowStatus = String(row.status || '').toLowerCase();
+                        const canPay =
+                          section.key === 'ledger' &&
+                          (rowStatus === 'pending' || rowStatus === 'approved');
+                        return (
+                          <tr key={idx} className="transition hover:bg-[#F8FAFC]">
+                            {Object.values(row).map((val, cIdx) => (
+                              <td key={cIdx} className="px-4 py-2.5 text-[#172033]">
+                                {formatLocalTime(val)}
+                              </td>
+                            ))}
+                            {section.key === 'ledger' && (
+                              <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                                {rowStatus === 'paid' ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#16A34A]">
+                                    <CheckCircle2 className="h-3 w-3" /> Paid
+                                  </span>
+                                ) : canPay ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onPayNow({
+                                        ledgerId: Number(row.id),
+                                        invoiceNumber: String(row.invoice_number || ''),
+                                        amount: Number(row.amount || 0),
+                                        currency: String(row.currency || 'USD'),
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
+                                  >
+                                    <CreditCard className="h-3 w-3" /> Pay Now
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] text-[#64748B]">—</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}

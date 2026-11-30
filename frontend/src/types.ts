@@ -25,6 +25,13 @@ export interface ApprovalPrompt {
   context: Record<string, unknown>;
 }
 
+export interface TokenUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  llm_calls: number;
+}
+
 export interface RunCompletedPayload {
   run_id: string;
   success: boolean;
@@ -40,6 +47,7 @@ export interface RunCompletedPayload {
     llm_decisions: number;
     fallback_decisions: number;
   };
+  token_usage?: TokenUsage | null;
   verification: {
     passed: boolean;
     safe_halt?: boolean;

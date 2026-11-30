@@ -6,6 +6,7 @@ interface DocumentPreviewProps {
 
 export function DocumentPreview({ selectedFile }: DocumentPreviewProps) {
   const isPdf = selectedFile.toLowerCase().endsWith('.pdf');
+  const isImage = /\.(png|jpe?g|webp)$/i.test(selectedFile);
   const fileUrl = `/api/invoices/file/${encodeURIComponent(selectedFile)}`;
 
   return (
@@ -15,7 +16,7 @@ export function DocumentPreview({ selectedFile }: DocumentPreviewProps) {
     >
       <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
-          <FileText className="h-4 w-4 shrink-0 text-[#6366F1]" />
+          <FileText className="h-4 w-4 shrink-0 text-[#111827]" />
           <h3 className="truncate text-xs font-semibold text-[#172033]">
             Document Preview
           </h3>
@@ -64,10 +65,19 @@ export function DocumentPreview({ selectedFile }: DocumentPreviewProps) {
           title={`Invoice PDF Preview: ${selectedFile}`}
           className="h-[460px] w-full bg-[#F1F5F9]"
         />
+      ) : isImage ? (
+        <div className="flex h-[460px] items-center justify-center overflow-auto bg-[#F1F5F9] p-4">
+          <img
+            key={selectedFile}
+            src={fileUrl}
+            alt={`Invoice Image Preview: ${selectedFile}`}
+            className="max-h-full max-w-full rounded border border-[#E2E8F0] bg-white object-contain shadow-xs"
+          />
+        </div>
       ) : (
         <div className="flex h-48 flex-col items-center justify-center p-6 text-center text-xs text-[#64748B]">
           <FileText className="mb-2 h-7 w-7 text-[#94A3B8]" />
-          JSON fixture selected ({selectedFile}). Upload or select a .pdf to view the rendered invoice.
+          JSON fixture selected ({selectedFile}). Upload or select a .pdf or image to view the rendered invoice.
         </div>
       )}
     </section>

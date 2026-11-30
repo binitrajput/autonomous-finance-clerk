@@ -1,0 +1,481 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Layers,
+  Loader2,
+  Play,
+  ShieldAlert,
+  Upload,
+  XCircle,
+} from 'lucide-react';
+import type { InvoiceFile, TokenUsage } from '../types';
+
+export interface BatchItem {
+  item_id: string;
+  filename: string;
+  status: string;
+  decision: string;
+  reason?: string | null;
+  invoice_number?: string | null;
+  vendor_name?: string | null;
+  amount?: number | null;
+  currency?: string | null;
+  po_number?: string | null;
+  ledger_entry_id?: number | null;
+  token_usage?: TokenUsage | null;
+}
+
+export interface BatchRecord {
+  batch_id: string;
+  created_at: string;
+  completed: boolean;
+  counts: {
+    total: number;
+    queued: number;
+    processing: number;
+    waiting_for_approval: number;
+    completed: number;
+    blocked_or_failed: number;
+  };
+  token_usage?: TokenUsage;
+  items: BatchItem[];
+}
+
+interface BatchQueuePanelProps {
+  invoices: InvoiceFile[];
+  threshold: number;
+  autoApprove: boolean;
+  modelName?: string;
+  showTokenUsage: boolean;
+  onRefreshData: () => Promise<void> | void;
+  onShowToast: (type: 'success' | 'error', message: string) => void;
+}
+
+function statusBadge(status: string) {
+  switch (status) {
+    case 'COMPLETED':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+          <CheckCircle2 className="h-3 w-3" />
+          Completed
+        </span>
+      );
+    case 'WAITING_FOR_APPROVAL':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200">
+          <ShieldAlert className="h-3 w-3" />
+          Waiting Approval
+        </span>
+      );
+    case 'PROCESSING':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#172033] ring-1 ring-slate-200">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Processing
+        </span>
+      );
+    case 'QUEUED':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-[#64748B] ring-1 ring-slate-200">
+          <Clock className="h-3 w-3" />
+          Queued
+        </span>
+      );
+    case 'REVIEW_REQUIRED':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569] ring-1 ring-slate-300">
+          <AlertTriangle className="h-3 w-3 text-[#64748B]" />
+          REVIEW REQUIRED
+        </span>
+      );
+    case 'DUPLICATE_BLOCKED':
+    case 'MALFORMED_BLOCKED':
+    case 'APPROVAL_REJECTED':
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-800 ring-1 ring-orange-200">
+          <AlertTriangle className="h-3 w-3" />
+          {status.replace(/_/g, ' ')}
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-[#DC2626] ring-1 ring-red-200">
+          <XCircle className="h-3 w-3" />
+          {status}
+        </span>
+      );
+  }
+}
+
+export function BatchQueuePanel({
+  invoices,
+  threshold,
+  autoApprove,
+  modelName,
+  showTokenUsage,
+  onRefreshData,
+  onShowToast,
+}: BatchQueuePanelProps) {
+  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  const [batches, setBatches] = useState<BatchRecord[]>([]);
+  const [starting, setStarting] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const fetchBatches = useCallback(async () => {
+    try {
+      const res = await fetch('/api/batches');
+      if (!res.ok) return;
+      const data = await res.json();
+      setBatches(data.batches || []);
+    } catch {
+      // Ignore transient poll errors
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchBatches();
+  }, [fetchBatches]);
+
+  const hasActiveBatch = batches.some((b) => !b.completed);
+
+  useEffect(() => {
+    if (!hasActiveBatch) return;
+    const id = window.setInterval(() => {
+      fetchBatches();
+    }, 1200);
+    return () => {
+      window.clearInterval(id);
+      onRefreshData();
+    };
+  }, [hasActiveBatch, fetchBatches, onRefreshData]);
+
+  const toggleFile = (filename: string) => {
+    setSelectedFiles((prev) =>
+      prev.includes(filename) ? prev.filter((f) => f !== filename) : [...prev, filename],
+    );
+  };
+
+  const handleBatchUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    try {
+      const form = new FormData();
+      Array.from(files).forEach((f) => form.append('files', f));
+      const res = await fetch('/api/invoices/upload-batch', {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onShowToast('error', data.detail || 'Batch upload failed.');
+        return;
+      }
+      const uploadedNames: string[] = data.filenames || [];
+      setSelectedFiles((prev) => Array.from(new Set([...prev, ...uploadedNames])));
+      await onRefreshData();
+      onShowToast('success', `Uploaded ${uploadedNames.length} invoice(s) and added to selection.`);
+    } catch {
+      onShowToast('error', 'Failed to upload batch files.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleStartBatch = async () => {
+    if (selectedFiles.length === 0) return;
+    setStarting(true);
+    try {
+      const res = await fetch('/api/batch/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filenames: selectedFiles,
+          model_name: modelName,
+          approval_threshold: threshold,
+          auto_approve: autoApprove,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onShowToast('error', data.detail || 'Could not start batch queue.');
+        return;
+      }
+      setBatches((prev) => [data, ...prev]);
+      onShowToast('success', `Queued ${selectedFiles.length} invoice(s) in non-blocking mode.`);
+    } catch {
+      onShowToast('error', 'Could not start batch queue.');
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const handleDecideItem = async (batchId: string, itemId: string, approved: boolean) => {
+    setDecidingId(itemId);
+    try {
+      const res = await fetch(`/api/batch/${batchId}/items/${itemId}/decide`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onShowToast('error', data.detail || 'Could not update approval.');
+        return;
+      }
+      setBatches((prev) => prev.map((b) => (b.batch_id === batchId ? data : b)));
+      await onRefreshData();
+      onShowToast(
+        approved ? 'success' : 'error',
+        approved ? 'Invoice approved and posted to ledger.' : 'Invoice approval declined.',
+      );
+    } catch {
+      onShowToast('error', 'Approval request failed.');
+    } finally {
+      setDecidingId(null);
+    }
+  };
+
+  const handleApproveAll = async (batchId: string) => {
+    setDecidingId(`all_${batchId}`);
+    try {
+      const res = await fetch(`/api/batch/${batchId}/approve-all`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onShowToast('error', data.detail || 'Bulk approval failed.');
+        return;
+      }
+      setBatches((prev) => prev.map((b) => (b.batch_id === batchId ? data : b)));
+      await onRefreshData();
+      onShowToast('success', 'All parked approvals processed.');
+    } catch {
+      onShowToast('error', 'Bulk approval failed.');
+    } finally {
+      setDecidingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Top: Queue Builder */}
+      <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-[#111827]" />
+              <h2 className="text-sm font-semibold text-[#172033]">
+                Non-Blocking Batch Queue (Park &amp; Resume)
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-[#64748B]">
+              Invoices &le; ${threshold.toLocaleString()} auto-complete immediately. Invoices &gt; $
+              {threshold.toLocaleString()} park in <strong>Waiting Approval</strong> while the rest
+              of the queue keeps running.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.json"
+              className="hidden"
+              onChange={(e) => {
+                handleBatchUpload(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#172033] transition hover:bg-[#F8FAFC] disabled:opacity-50"
+            >
+              {uploading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Upload className="h-3.5 w-3.5" />
+              )}
+              <span>Upload Multiple PDFs</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFiles(invoices.map((i) => i.filename))}
+              className="rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-medium text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#172033]"
+            >
+              Select All ({invoices.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFiles([])}
+              className="rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-medium text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#172033]"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              disabled={selectedFiles.length === 0 || starting}
+              onClick={handleStartBatch}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#1F2937] disabled:cursor-not-allowed disabled:bg-[#E2E8F0] disabled:text-[#94A3B8]"
+            >
+              {starting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              <span>Queue Selected ({selectedFiles.length})</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {invoices.map((inv) => {
+            const checked = selectedFiles.includes(inv.filename);
+            return (
+              <label
+                key={inv.filename}
+                className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition ${
+                  checked
+                    ? 'border-[#111827] bg-[#F8FAFC]'
+                    : 'border-[#E2E8F0] bg-white hover:border-[#CBD5E1]'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleFile(inv.filename)}
+                    className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#111827]"
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate font-medium text-[#172033]">{inv.filename}</div>
+                    <div className="truncate text-[11px] text-[#64748B]">
+                      {inv.type.toUpperCase()} · {(inv.size_bytes / 1024).toFixed(1)} KB
+                    </div>
+                  </div>
+                </div>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Active & Past Batches */}
+      {batches.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[#E2E8F0] bg-white p-8 text-center text-xs text-[#64748B]">
+          No batch runs yet. Select multiple invoices above and click <strong>Queue Selected</strong>.
+        </div>
+      ) : (
+        batches.map((batch) => (
+          <div
+            key={batch.batch_id}
+            className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-[#172033]">
+                    Batch #{batch.batch_id}
+                  </span>
+                  <span className="text-[11px] text-[#64748B]">{batch.created_at}</span>
+                  {!batch.completed && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-[#172033]">
+                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      Running
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-[#64748B]">
+                  <span>Total: {batch.counts.total}</span>
+                  <span>· Completed: {batch.counts.completed}</span>
+                  <span className="font-medium text-amber-800">
+                    · Waiting Approval: {batch.counts.waiting_for_approval}
+                  </span>
+                  <span>· Blocked/Held: {batch.counts.blocked_or_failed}</span>
+                  {showTokenUsage && batch.token_usage && (
+                    <span className="font-mono text-[#172033]">
+                      · Batch Tokens: {batch.token_usage.total_tokens.toLocaleString()} (
+                      {batch.token_usage.prompt_tokens.toLocaleString()} in /{' '}
+                      {batch.token_usage.completion_tokens.toLocaleString()} out ·{' '}
+                      {batch.token_usage.llm_calls} calls)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {batch.counts.waiting_for_approval > 0 && (
+                <button
+                  type="button"
+                  disabled={decidingId === `all_${batch.batch_id}`}
+                  onClick={() => handleApproveAll(batch.batch_id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#1F2937] disabled:opacity-50"
+                >
+                  {decidingId === `all_${batch.batch_id}` && (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  )}
+                  <span>Approve All Pending ({batch.counts.waiting_for_approval})</span>
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3 divide-y divide-[#F1F5F9]">
+              {batch.items.map((item) => (
+                <div
+                  key={item.item_id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-[#172033]">{item.filename}</span>
+                      {statusBadge(item.status)}
+                      {item.invoice_number && (
+                        <span className="text-[11px] text-[#64748B]">
+                          {item.invoice_number}
+                          {item.vendor_name ? ` · ${item.vendor_name}` : ''}
+                          {item.amount != null ? ` · $${item.amount.toLocaleString()}` : ''}
+                        </span>
+                      )}
+                      {showTokenUsage && item.token_usage && item.status !== 'QUEUED' && item.status !== 'PROCESSING' && (
+                        <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#475569]">
+                          {item.token_usage.total_tokens.toLocaleString()} tok · {item.token_usage.llm_calls} call(s)
+                        </span>
+                      )}
+                    </div>
+                    {item.reason && (
+                      <p className="mt-1 text-[11px] text-[#64748B]">{item.reason}</p>
+                    )}
+                  </div>
+
+                  {item.status === 'WAITING_FOR_APPROVAL' && (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={decidingId === item.item_id}
+                        onClick={() => handleDecideItem(batch.batch_id, item.item_id, true)}
+                        className="rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1F2937] disabled:opacity-50"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={decidingId === item.item_id}
+                        onClick={() => handleDecideItem(batch.batch_id, item.item_id, false)}
+                        className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}

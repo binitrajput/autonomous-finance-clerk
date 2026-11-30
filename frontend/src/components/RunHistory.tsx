@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   CheckCircle2,
+  CreditCard,
   Eye,
   History,
   Search,
@@ -12,11 +13,14 @@ import {
 import type { ProcessRunRecord } from '../types';
 import { formatCurrency, formatLocalTime } from '../utils/format';
 import { AuditReportView } from './AuditReportView';
+import type { PaymentTarget } from './PaymentModal';
 
 interface RunHistoryProps {
   runs: ProcessRunRecord[];
+  ledgerEntries: Array<Record<string, unknown>>;
   loading: boolean;
   error: string | null;
+  onPayNow: (target: PaymentTarget) => void;
 }
 
 type StatusFilter = 'ALL' | 'APPROVED' | 'REVIEW' | 'BLOCKED';
@@ -39,13 +43,19 @@ function RunStatusPill({ status }: { status: string }) {
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#D97706] ring-1 ring-amber-600/20">
-      <AlertTriangle className="h-3 w-3" /> {status}
+    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#475569] ring-1 ring-slate-300">
+      <AlertTriangle className="h-3 w-3 text-[#64748B]" /> {status}
     </span>
   );
 }
 
-export function RunHistory({ runs, loading, error }: RunHistoryProps) {
+export function RunHistory({
+  runs,
+  ledgerEntries,
+  loading,
+  error,
+  onPayNow,
+}: RunHistoryProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [sortField, setSortField] = useState<SortField>('date');
@@ -138,7 +148,7 @@ export function RunHistory({ runs, loading, error }: RunHistoryProps) {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by invoice #, vendor, or decision..."
             aria-label="Search run history"
-            className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#172033] placeholder:text-[#94A3B8] focus:border-[#4F46E5] focus:bg-white"
+            className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#172033] placeholder:text-[#94A3B8] focus:border-[#111827] focus:bg-white"
           />
         </div>
 
@@ -226,36 +236,78 @@ export function RunHistory({ runs, loading, error }: RunHistoryProps) {
                   </td>
                 </tr>
               ) : (
-                filteredRuns.map((r) => (
-                  <tr key={r.id} className="transition hover:bg-[#F8FAFC]">
-                    <td className="px-4 py-3 font-mono text-[11px] text-[#64748B]">#{r.id}</td>
-                    <td className="px-4 py-3 font-medium text-[#172033]">
-                      {r.invoice_number || '—'}
-                    </td>
-                    <td className="px-4 py-3 text-[#172033]">{r.vendor_name || '—'}</td>
-                    <td className="px-4 py-3 font-medium text-[#172033]">
-                      {formatCurrency(r.amount)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-col items-start gap-1">
-                        <RunStatusPill status={r.status} />
-                        <span className="text-[11px] text-[#64748B]">{r.decision}</span>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-[#64748B]">
-                      {formatLocalTime(r.created_at)}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedRun(r)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#172033] hover:bg-[#F1F5F9]"
-                      >
-                        <Eye className="h-3 w-3" /> Details
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                filteredRuns.map((r) => {
+                  const matchingLedger = r.invoice_number
+                    ? ledgerEntries.find(
+                        (l) =>
+                          String(l.invoice_number || '').toUpperCase() ===
+                          r.invoice_number!.toUpperCase()
+                      )
+                    : undefined;
+                  const ledgerStatus = String(matchingLedger?.status || '').toLowerCase();
+                  const isPostedRun =
+                    r.status === 'COMPLETED' &&
+                    (r.decision === 'Approved & Posted' || r.decision === 'Approved & Entered');
+                  const canPay =
+                    isPostedRun &&
+                    matchingLedger &&
+                    (ledgerStatus === 'pending' || ledgerStatus === 'approved');
+
+                  return (
+                    <tr key={r.id} className="transition hover:bg-[#F8FAFC]">
+                      <td className="px-4 py-3 font-mono text-[11px] text-[#64748B]">#{r.id}</td>
+                      <td className="px-4 py-3 font-medium text-[#172033]">
+                        {r.invoice_number || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-[#172033]">{r.vendor_name || '—'}</td>
+                      <td className="px-4 py-3 font-medium text-[#172033]">
+                        {formatCurrency(r.amount)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col items-start gap-1">
+                          <RunStatusPill status={r.status} />
+                          <span className="text-[11px] text-[#64748B]">{r.decision}</span>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-[#64748B]">
+                        {formatLocalTime(r.created_at)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {isPostedRun && ledgerStatus === 'paid' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#16A34A]">
+                              <CheckCircle2 className="h-3 w-3" /> Paid
+                            </span>
+                          )}
+                          {canPay && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPayNow({
+                                  ledgerId: Number(matchingLedger.id),
+                                  invoiceNumber: r.invoice_number || '',
+                                  vendorName: r.vendor_name || undefined,
+                                  amount: Number(matchingLedger.amount ?? r.amount ?? 0),
+                                  currency: String(matchingLedger.currency || 'USD'),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
+                            >
+                              <CreditCard className="h-3 w-3" /> Pay Now
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRun(r)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#172033] hover:bg-[#F1F5F9]"
+                          >
+                            <Eye className="h-3 w-3" /> Details
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

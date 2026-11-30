@@ -7,6 +7,7 @@ load_dotenv()
 
 # LLM Configuration
 MODEL_NAME = os.getenv("MODEL_NAME", "gemini/gemini-3.8-flash")
+AGENT_MODE = os.getenv("AGENT_MODE", "hybrid").lower()  # "hybrid" (1 LLM intent call + deterministic pipeline) or "react"
 
 # Agent Behavior
 MAX_STEPS = int(os.getenv("MAX_STEPS", "15"))

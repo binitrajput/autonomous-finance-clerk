@@ -30,34 +30,12 @@ export function InvoiceConfiguration({
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   return (
-    <div className="space-y-3.5 border-t border-[#E2E8F0] pt-4">
-      <div>
-        <label
-          htmlFor="selected-invoice-file"
-          className="mb-1.5 block text-xs font-medium text-[#172033]"
-        >
-          Selected Invoice File
-        </label>
-        <select
-          id="selected-invoice-file"
-          value={selectedFile}
-          disabled={disabled}
-          onChange={(e) => onSelectFile(e.target.value)}
-          className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#172033] transition focus:border-[#4F46E5] disabled:opacity-50"
-        >
-          {invoices.map((inv) => (
-            <option key={inv.filename} value={inv.filename}>
-              {inv.filename} ({(inv.size_bytes / 1024).toFixed(1)} KB)
-            </option>
-          ))}
-        </select>
-      </div>
-
+    <div className="space-y-3 border-t border-[#E2E8F0] pt-3.5">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label
             htmlFor="approval-threshold"
-            className="mb-1.5 flex items-center gap-1 text-xs font-medium text-[#172033]"
+            className="mb-1 flex items-center gap-1 text-xs font-medium text-[#172033]"
           >
             <span>Approval Threshold ($)</span>
             <span
@@ -75,12 +53,12 @@ export function InvoiceConfiguration({
             value={threshold}
             disabled={disabled}
             onChange={(e) => onThresholdChange(Number(e.target.value))}
-            className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#172033] transition focus:border-[#4F46E5] disabled:opacity-50"
+            className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#172033] transition focus:border-[#111827] disabled:opacity-50"
           />
         </div>
 
         <div className="flex flex-col justify-end">
-          <div className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+          <div className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5">
             <div>
               <span className="block text-xs font-medium text-[#172033]">
                 Auto-Approve Gate
@@ -97,7 +75,7 @@ export function InvoiceConfiguration({
               disabled={disabled}
               onClick={() => onAutoApproveChange(!autoApprove)}
               className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
-                autoApprove ? 'bg-[#6366F1]' : 'bg-[#CBD5E1]'
+                autoApprove ? 'bg-[#111827]' : 'bg-[#CBD5E1]'
               }`}
             >
               <span
@@ -126,22 +104,45 @@ export function InvoiceConfiguration({
           )}
         </button>
         {advancedOpen && (
-          <div className="border-t border-[#E2E8F0] p-3">
-            <label
-              htmlFor="custom-instructions"
-              className="mb-1.5 block text-xs font-medium text-[#172033]"
-            >
-              Custom Instructions
-            </label>
-            <input
-              id="custom-instructions"
-              type="text"
-              value={customTask}
-              disabled={disabled}
-              onChange={(e) => onCustomTaskChange(e.target.value)}
-              placeholder={`Process the invoice in ${selectedFile} and explain the validation decision.`}
-              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#172033] placeholder:text-[#94A3B8] focus:border-[#4F46E5] disabled:opacity-50"
-            />
+          <div className="space-y-3 border-t border-[#E2E8F0] p-3">
+            <div>
+              <label
+                htmlFor="selected-invoice-file"
+                className="mb-1 block text-xs font-medium text-[#172033]"
+              >
+                Selected Invoice File
+              </label>
+              <select
+                id="selected-invoice-file"
+                value={selectedFile}
+                disabled={disabled}
+                onChange={(e) => onSelectFile(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#172033] transition focus:border-[#111827] disabled:opacity-50"
+              >
+                {invoices.map((inv) => (
+                  <option key={inv.filename} value={inv.filename}>
+                    {inv.filename} ({(inv.size_bytes / 1024).toFixed(1)} KB)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="custom-instructions"
+                className="mb-1 block text-xs font-medium text-[#172033]"
+              >
+                Custom Instructions
+              </label>
+              <input
+                id="custom-instructions"
+                type="text"
+                value={customTask}
+                disabled={disabled}
+                onChange={(e) => onCustomTaskChange(e.target.value)}
+                placeholder={`Process the invoice in ${selectedFile} and explain the validation decision.`}
+                className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#172033] placeholder:text-[#94A3B8] focus:border-[#111827] disabled:opacity-50"
+              />
+            </div>
           </div>
         )}
       </div>

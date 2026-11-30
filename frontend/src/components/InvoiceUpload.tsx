@@ -46,7 +46,7 @@ export function InvoiceUpload({
       <input
         ref={inputRef}
         type="file"
-        accept=".pdf,.json"
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.json"
         className="hidden"
         onChange={(e) => {
           handleFiles(e.target.files);
@@ -57,10 +57,10 @@ export function InvoiceUpload({
       {uploadedFile ? (
         <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 transition">
           <div className="flex items-start gap-3">
-            {uploadedFile.filename.toLowerCase().endsWith('.pdf') ? (
+            {/\.(pdf|png|jpe?g|webp)$/i.test(uploadedFile.filename) ? (
               <img
                 src={`/api/invoices/thumbnail/${encodeURIComponent(uploadedFile.filename)}?v=${uploadedFile.version}`}
-                alt={`${uploadedFile.filename} first page preview`}
+                alt={`${uploadedFile.filename} preview`}
                 className="h-20 w-14 shrink-0 rounded border border-[#E2E8F0] bg-white object-cover shadow-xs"
               />
             ) : (
@@ -123,33 +123,29 @@ export function InvoiceUpload({
             handleFiles(e.dataTransfer.files);
           }}
           onClick={() => !disabled && !uploading && inputRef.current?.click()}
-          className={`cursor-pointer rounded-lg border-2 border-dashed px-4 py-6 text-center transition ${
+          className={`cursor-pointer rounded-lg border-2 border-dashed px-4 py-4 text-center transition ${
             isDragging
-              ? 'border-[#4F46E5] bg-indigo-50/50'
+              ? 'border-[#111827] bg-[#F1F5F9]'
               : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] hover:bg-[#F1F5F9]/70'
           } ${disabled ? 'pointer-events-none opacity-60' : ''}`}
         >
-          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#4F46E5] shadow-xs">
-            {uploading ? (
-              <Loader2 className="h-5 w-5 animate-spin" />
-            ) : (
-              <Upload className="h-5 w-5" />
-            )}
+          <div className="flex items-center justify-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#111827] shadow-xs">
+              {uploading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
+            </div>
+            <div className="text-left">
+              <p className="text-xs font-semibold text-[#172033]">
+                {uploading ? 'Uploading invoice...' : 'Drop PDF or camera image, or browse'}
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                Supports .pdf, .png, .jpg, .webp, .json
+              </p>
+            </div>
           </div>
-          <p className="mt-3 text-sm font-semibold text-[#172033]">
-            {uploading ? 'Uploading invoice...' : 'Upload your invoice PDF'}
-          </p>
-          <p className="mt-1 text-xs text-[#64748B]">
-            Drag and drop your PDF here, or browse files
-          </p>
-          <div className="mt-3.5">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#172033] shadow-xs">
-              Browse PDF
-            </span>
-          </div>
-          <p className="mt-3 text-[11px] text-[#64748B]">
-            Accepted formats: .pdf, .json · Supports digital & scanned invoices
-          </p>
         </div>
       )}
 

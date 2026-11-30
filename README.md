@@ -1,7 +1,7 @@
 # 🤖 Autonomous AI Task Worker — Finance & Operations Clerk
 
-[![Tests](https://img.shields.io/badge/Tests-15%2F15%20Passing-brightgreen.svg)]()
-[![Architecture](https://img.shields.io/badge/Architecture-ReAct%20Loop-blue.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-17%2F17%20Passing-brightgreen.svg)]()
+[![Architecture](https://img.shields.io/badge/Architecture-Hybrid%20LLM%20%2B%20Deterministic-blue.svg)]()
 [![Model-Agnostic](https://img.shields.io/badge/LLM-Groq%20%7C%20Gemini%20%7C%20OpenAI%20%7C%20Claude-purple.svg)]()
 [![Verification](https://img.shields.io/badge/Audit-Independent%20DB%20Verification-emerald.svg)]()
 
@@ -22,7 +22,30 @@ The agent selects tools to carry out the workflow, checks resulting ledger recor
 
 ---
 
-## 📐 Architecture & State Machine
+## 📐 Architecture: Intentional Hybrid Pipeline & Park-and-Resume Queue
+
+Rather than burning 6–9 heavy LLM tool-calling turns (~15,000+ tokens) on deterministic accounting steps, the system defaults to an **Intentional Hybrid Pipeline** (`AGENT_MODE=hybrid`, with `AGENT_MODE=react` available):
+
+1. **Natural-Language Intent (1 Lightweight LLM Call):** `_parse_intent_llm()` extracts `intent`, `vendor_hint`, `file_hint`, and read-only `sql_query` (~150–450 tokens, without sending full tool schemas).
+2. **Unstructured Document Extraction (0 or 1 LLM/Vision Call):** Clean JSON and selectable-text PDFs are parsed deterministically (`pdfplumber`/`pypdf` + regex). Only unstructured PDFs, scanned PDFs, or camera images invoke LLM/Vision extraction (`RapidOCR` + Vision LLM).
+3. **Deterministic Accounting State Machine (0 LLM Calls):** Duplicate checks, fuzzy vendor matching, PO budget enforcement, human approval gates, race-safe SQLite ledger writes, and `OutcomeVerifier` DB auditing run deterministically in Python/SQL.
+
+### Non-Blocking Batch Queue ("Park & Resume")
+- **No Head-of-Line Blocking:** When processing a batch of invoices, `<= threshold` items auto-complete and post to the ledger immediately, while `> threshold` items park as `WAITING_FOR_APPROVAL` and the worker immediately continues through the rest of the queue.
+- **SQLite Persistence (`batch_runs`):** Batch state, token metrics, and parked approval payloads persist in SQLite across server restarts. Users can return anytime and approve/reject parked invoices individually or via **Approve All Pending**.
+- **Live FinOps Telemetry & Voice:** Includes a hideable **Show Live Token Usage** toggle in System Settings (per-run, per-invoice, and batch totals) and hybrid live char-by-char voice streaming (`SpeechRecognition` + Groq `whisper-large-v3-turbo`).
+
+### Production Scaling Roadmap (10,000+ Invoices/Day)
+| Component | Current Single-Node Prototype | Production Enterprise Target |
+| :--- | :--- | :--- |
+| **Database** | SQLite + `_RUN_LOCK` (race-safe single node) | **PostgreSQL** with row-level `SELECT FOR UPDATE` |
+| **Batch Queue** | Background worker thread + SQLite `batch_runs` | **Redis + Celery / Temporal** for horizontal worker scaling & retries |
+| **Document Storage** | Local `invoices/` directory | **S3 / GCS** presigned object storage |
+| **LLM Routing** | Single API key + Hybrid 1-call architecture | **Multi-provider LiteLLM Router** (Groq / Gemini / OpenAI fallback) + token-bucket rate limiter |
+
+---
+
+## 📐 ReAct Fallback & State Machine
 
 The agent operates on an augmented **ReAct (Reason + Act + Observe)** execution loop with dedicated **Safety**, **Self-Healing**, and **Outcome Verification** checkpoints:
 
@@ -169,7 +192,7 @@ The case-study output is an invoice decision and its evidence. A successful run 
 
 ---
 
-## 🧪 Automated Test Suite (15/15 Passing)
+## 🧪 Automated Test Suite (17/17 Passing)
 
 Run the test suite:
 ```bash
@@ -192,6 +215,8 @@ pytest tests/ -v
 13. `test_13_invoice_reader_blocks_paths_outside_invoice_directory`: Confirms the invoice reader rejects traversal outside the invoice directory.
 14. `test_14_simultaneous_duplicate_inserts_create_one_ledger_row`: Confirms concurrent duplicate requests create only one ledger entry.
 15. `test_15_ledger_write_enforces_amount_vendor_and_purchase_order_rules`: Rejects nonpositive amounts, inactive vendors, mismatched or invalid purchase orders, and PO budget overruns before writing.
+16. `test_16_hybrid_mode_uses_single_intent_call_and_tracks_tokens`: Verifies Hybrid Mode makes 1 lightweight LLM call and tracks prompt/completion/total tokens.
+17. `test_17_batch_queue_non_blocking_park_and_resume`: Verifies the non-blocking batch queue parks `> threshold` invoices while completing `<= threshold` items, then posts parked items on approval.
 
 Tests force deterministic mode and reset the local SQLite database to its seed state before each scenario. They do not exercise live provider/API behavior.
 

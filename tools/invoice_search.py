@@ -23,9 +23,13 @@ def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
 
     matches: List[Dict[str, Any]] = []
     
-    # Check if a specific JSON/PDF file is referenced in query or vendor_name
-    file_ref_match = re.search(r"([\w\-]+\.(?:json|pdf))", f"{vendor_name} {query}", re.IGNORECASE)
-    target_file_ref = file_ref_match.group(1).lower() if file_ref_match else None
+    # Check if any exact filename in invoices/ is referenced in query or vendor_name
+    combined_query = f"{vendor_name} {query}".lower()
+    target_file_ref = None
+    for candidate in sorted(os.listdir(invoice_dir), key=len, reverse=True):
+        if candidate.lower().endswith((".json", ".pdf", ".png", ".jpg", ".jpeg", ".webp")) and candidate.lower() in combined_query:
+            target_file_ref = candidate.lower()
+            break
 
     # If an exact filename was referenced, find and return that exact file
     if target_file_ref:
@@ -54,7 +58,7 @@ def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
     keywords = [w for w in re.split(r"\W+", search_text) if len(w) > 2 and w not in ["process", "invoice", "the", "from", "and", "our", "system", "into", "enter"]]
 
     for filename in sorted(os.listdir(invoice_dir)):
-        if not filename.lower().endswith((".json", ".pdf")):
+        if not filename.lower().endswith((".json", ".pdf", ".png", ".jpg", ".jpeg", ".webp")):
             continue
 
         file_path = os.path.join(invoice_dir, filename)
