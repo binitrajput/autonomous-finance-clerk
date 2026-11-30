@@ -1,7 +1,7 @@
 """Duplicate checker tool to prevent double-processing or double-payments."""
 
 from typing import Dict, Any
-from tools.database import get_db_connection
+from tools.database import get_current_org_id, get_db_connection
 
 
 def check_duplicate(invoice_number: str) -> Dict[str, Any]:
@@ -18,25 +18,26 @@ def check_duplicate(invoice_number: str) -> Dict[str, Any]:
         return {"success": False, "error": "Empty invoice number provided"}
 
     try:
+        org_id = get_current_org_id()
         conn = get_db_connection()
         cursor = conn.cursor()
 
-        # Check ledger
+        # Check ledger within current organization
         cursor.execute(
             """SELECT l.id, l.invoice_number, l.amount, l.status, l.entered_at, v.name as vendor_name
                FROM ledger l
                LEFT JOIN vendors v ON l.vendor_id = v.id
-               WHERE UPPER(l.invoice_number) = UPPER(?)""",
-            (clean_num,)
+               WHERE l.org_id = ? AND UPPER(l.invoice_number) = UPPER(?)""",
+            (org_id, clean_num)
         )
         ledger_row = cursor.fetchone()
 
-        # Check processed_invoices tracking table
+        # Check processed_invoices tracking table within current organization
         cursor.execute(
             """SELECT id, invoice_number, processed_at, file_path 
                FROM processed_invoices 
-               WHERE UPPER(invoice_number) = UPPER(?)""",
-            (clean_num,)
+               WHERE org_id = ? AND UPPER(invoice_number) = UPPER(?)""",
+            (org_id, clean_num)
         )
         proc_row = cursor.fetchone()
         conn.close()

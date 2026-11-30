@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, CreditCard, Database, Search } from 'lucide-react';
+import { CheckCircle2, CreditCard, Database, Plus, Search, X } from 'lucide-react';
 import type { ErpState } from '../types';
 import { formatLocalTime } from '../utils/format';
 import type { PaymentTarget } from './PaymentModal';
@@ -12,6 +12,8 @@ interface ErpExplorerProps {
   activeSection: SectionKey;
   onSectionChange: (section: SectionKey) => void;
   onPayNow: (target: PaymentTarget) => void;
+  onRefreshData: () => Promise<void> | void;
+  onShowToast: (type: 'success' | 'error', message: string) => void;
 }
 
 export function ErpExplorer({
@@ -20,8 +22,113 @@ export function ErpExplorer({
   activeSection,
   onSectionChange,
   onPayNow,
+  onRefreshData,
+  onShowToast,
 }: ErpExplorerProps) {
   const [search, setSearch] = useState('');
+  const [showAddVendor, setShowAddVendor] = useState(false);
+  const [vendorName, setVendorName] = useState('');
+  const [vendorTaxId, setVendorTaxId] = useState('');
+  const [vendorEmail, setVendorEmail] = useState('');
+  const [vendorTerms, setVendorTerms] = useState('NET30');
+  const [savingVendor, setSavingVendor] = useState(false);
+
+  const [showAddPo, setShowAddPo] = useState(false);
+  const [poNumber, setPoNumber] = useState('');
+  const [poVendorId, setPoVendorId] = useState<string>('');
+  const [poAmount, setPoAmount] = useState('');
+  const [poDesc, setPoDesc] = useState('');
+  const [savingPo, setSavingPo] = useState(false);
+
+  const handleCreateVendor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingVendor(true);
+    try {
+      const res = await fetch('/api/erp/vendors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: vendorName,
+          tax_id: vendorTaxId || null,
+          email: vendorEmail || null,
+          payment_terms: vendorTerms,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onShowToast('error', data.detail || 'Could not create vendor.');
+        return;
+      }
+      setVendorName('');
+      setVendorTaxId('');
+      setVendorEmail('');
+      setShowAddVendor(false);
+      await onRefreshData();
+      onShowToast('success', `Vendor '${data.vendor?.name}' added to workspace.`);
+    } catch {
+      onShowToast('error', 'Failed to create vendor.');
+    } finally {
+      setSavingVendor(false);
+    }
+  };
+
+  const handleToggleVendorStatus = async (vendorId: number, currentStatus: string) => {
+    const nextStatus = currentStatus === 'active' ? 'suspended' : 'active';
+    try {
+      const res = await fetch(`/api/erp/vendors/${vendorId}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onShowToast('error', data.detail || 'Could not update vendor status.');
+        return;
+      }
+      await onRefreshData();
+      onShowToast('success', `Vendor status updated to ${nextStatus}.`);
+    } catch {
+      onShowToast('error', 'Failed to update vendor status.');
+    }
+  };
+
+  const handleCreatePo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const fallbackVendorId = erpState?.vendors?.[0]?.id;
+    const vid = Number(poVendorId || fallbackVendorId);
+    if (!vid) {
+      onShowToast('error', 'Create at least one vendor before creating a PO.');
+      return;
+    }
+    setSavingPo(true);
+    try {
+      const res = await fetch('/api/erp/purchase-orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          po_number: poNumber,
+          vendor_id: vid,
+          approved_amount: Number(poAmount),
+          description: poDesc,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onShowToast('error', data.detail || 'Could not create PO.');
+        return;
+      }
+      setPoNumber('');
+      setPoAmount('');
+      setPoDesc('');
+      setShowAddPo(false);
+      await onRefreshData();
+      onShowToast('success', `Purchase Order ${data.purchase_order?.po_number} created.`);
+    } catch {
+      onShowToast('error', 'Failed to create purchase order.');
+    } finally {
+      setSavingPo(false);
+    }
+  };
 
   const sections = useMemo(() => {
     if (!erpState) return [];
@@ -116,14 +223,134 @@ export function ErpExplorer({
               key={section.key}
               className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-xs"
             >
-              <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
-                <h2 className="text-xs font-semibold text-[#172033]">
-                  {section.title}
-                </h2>
-                <span className="rounded-full bg-[#E2E8F0] px-2 py-0.5 text-[10px] font-semibold text-[#172033]">
-                  {rows.length}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xs font-semibold text-[#172033]">
+                    {section.title}
+                  </h2>
+                  <span className="rounded-full bg-[#E2E8F0] px-2 py-0.5 text-[10px] font-semibold text-[#172033]">
+                    {rows.length}
+                  </span>
+                </div>
+                {section.key === 'vendors' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddVendor((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
+                  >
+                    {showAddVendor ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                    <span>{showAddVendor ? 'Cancel' : 'Add Vendor'}</span>
+                  </button>
+                )}
+                {section.key === 'purchase_orders' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddPo((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
+                  >
+                    {showAddPo ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                    <span>{showAddPo ? 'Cancel' : 'Create PO'}</span>
+                  </button>
+                )}
               </div>
+
+              {section.key === 'vendors' && showAddVendor && (
+                <form
+                  onSubmit={handleCreateVendor}
+                  className="grid grid-cols-1 gap-2 border-b border-[#E2E8F0] bg-[#FAFAFA] p-4 sm:grid-cols-5"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={vendorName}
+                    onChange={(e) => setVendorName(e.target.value)}
+                    placeholder="Vendor Name *"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={vendorTaxId}
+                    onChange={(e) => setVendorTaxId(e.target.value)}
+                    placeholder="Tax ID (optional)"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <input
+                    type="email"
+                    value={vendorEmail}
+                    onChange={(e) => setVendorEmail(e.target.value)}
+                    placeholder="Billing Email"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <select
+                    value={vendorTerms}
+                    onChange={(e) => setVendorTerms(e.target.value)}
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  >
+                    <option value="NET15">NET15</option>
+                    <option value="NET30">NET30</option>
+                    <option value="NET45">NET45</option>
+                    <option value="NET60">NET60</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={savingVendor}
+                    className="rounded-lg bg-[#111827] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1F2937] disabled:opacity-50"
+                  >
+                    {savingVendor ? 'Saving...' : 'Save Vendor'}
+                  </button>
+                </form>
+              )}
+
+              {section.key === 'purchase_orders' && showAddPo && (
+                <form
+                  onSubmit={handleCreatePo}
+                  className="grid grid-cols-1 gap-2 border-b border-[#E2E8F0] bg-[#FAFAFA] p-4 sm:grid-cols-5"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={poNumber}
+                    onChange={(e) => setPoNumber(e.target.value)}
+                    placeholder="PO Number (e.g. PO-2026-901) *"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <select
+                    value={poVendorId || String(erpState?.vendors?.[0]?.id ?? '')}
+                    onChange={(e) => setPoVendorId(e.target.value)}
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  >
+                    {(erpState?.vendors || []).map((v) => (
+                      <option key={String(v.id)} value={String(v.id)}>
+                        {String(v.name)}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    required
+                    value={poAmount}
+                    onChange={(e) => setPoAmount(e.target.value)}
+                    placeholder="Approved Limit (USD) *"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={poDesc}
+                    onChange={(e) => setPoDesc(e.target.value)}
+                    placeholder="Description"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingPo}
+                    className="rounded-lg bg-[#111827] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1F2937] disabled:opacity-50"
+                  >
+                    {savingPo ? 'Creating...' : 'Save PO'}
+                  </button>
+                </form>
+              )}
               <div className="overflow-x-auto">
                 {rows.length === 0 ? (
                   <p className="p-6 text-center text-xs text-[#64748B]">
@@ -138,7 +365,7 @@ export function ErpExplorer({
                             {col}
                           </th>
                         ))}
-                        {section.key === 'ledger' && (
+                        {(section.key === 'ledger' || section.key === 'vendors') && (
                           <th className="whitespace-nowrap px-4 py-2.5 text-right font-semibold">
                             Action
                           </th>
@@ -158,6 +385,17 @@ export function ErpExplorer({
                                 {formatLocalTime(val)}
                               </td>
                             ))}
+                            {section.key === 'vendors' && (
+                              <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleVendorStatus(Number(row.id), rowStatus)}
+                                  className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#172033] hover:bg-[#F1F5F9]"
+                                >
+                                  {rowStatus === 'active' ? 'Suspend' : 'Activate'}
+                                </button>
+                              </td>
+                            )}
                             {section.key === 'ledger' && (
                               <td className="whitespace-nowrap px-4 py-2.5 text-right">
                                 {rowStatus === 'paid' ? (

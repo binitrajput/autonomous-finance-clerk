@@ -19,6 +19,7 @@ from agent.prompts import SYSTEM_PROMPT
 from agent.verifier import OutcomeVerifier
 from tools.registry import execute_tool, get_tool_schemas
 from tools.report import generate_report
+from tools.database import get_current_org_id
 
 
 class AutonomousAgent:
@@ -134,8 +135,8 @@ class AutonomousAgent:
                 if tool_name == "request_user_approval" and memory.facts.get("po_number") and memory.facts.get("total_amount") is not None:
                     from tools.database import query_database as _qdb
                     po_check = _qdb(
-                        "SELECT po_number, approved_amount, status FROM purchase_orders WHERE UPPER(po_number) = UPPER(?)",
-                        [str(memory.facts["po_number"]).strip()],
+                        "SELECT po_number, approved_amount, status FROM purchase_orders WHERE org_id = ? AND UPPER(po_number) = UPPER(?)",
+                        [get_current_org_id(), str(memory.facts["po_number"]).strip()],
                     )
                     po_rows = po_check.get("rows") or []
                     inv_amt = float(memory.facts["total_amount"])
@@ -505,16 +506,20 @@ class AutonomousAgent:
             and any(w in task_lower for w in ["how many", "count", "show all", "list", "total unpaid"])
         )
         if is_analytical:
+            org_id = get_current_org_id()
             safe_sql = (
                 sql_hint
                 if sql_hint.upper().lstrip().startswith("SELECT ")
-                else "SELECT * FROM ledger WHERE status = 'pending'"
+                else "SELECT * FROM ledger WHERE org_id = ? AND status = 'pending'"
             )
             if "query_database" not in tools_called:
+                args: Dict[str, Any] = {"query": safe_sql}
+                if "?" in safe_sql:
+                    args["params"] = [org_id]
                 return {
                     "tool_calls": [{
                         "name": "query_database",
-                        "arguments": {"query": safe_sql}
+                        "arguments": args
                     }]
                 }
             last_query = next((s.result for s in reversed(steps) if s.tool == "query_database"), {})
@@ -583,7 +588,7 @@ class AutonomousAgent:
             return {
                 "tool_calls": [{
                     "name": "query_database",
-                    "arguments": {"query": "SELECT * FROM vendors"}
+                    "arguments": {"query": "SELECT * FROM vendors WHERE org_id = ?", "params": [get_current_org_id()]}
                 }]
             }
 
@@ -595,7 +600,7 @@ class AutonomousAgent:
             return {
                 "tool_calls": [{
                     "name": "query_database",
-                    "arguments": {"query": "SELECT * FROM vendors"}
+                    "arguments": {"query": "SELECT * FROM vendors WHERE org_id = ?", "params": [get_current_org_id()]}
                 }]
             }
         vendors = db_step.result.get("rows", [])
@@ -623,8 +628,8 @@ class AutonomousAgent:
                 "tool_calls": [{
                     "name": "query_database",
                     "arguments": {
-                        "query": "SELECT * FROM purchase_orders WHERE UPPER(po_number) = UPPER(?)",
-                        "params": [po_num],
+                        "query": "SELECT * FROM purchase_orders WHERE org_id = ? AND UPPER(po_number) = UPPER(?)",
+                        "params": [get_current_org_id(), po_num],
                     }
                 }]
             }

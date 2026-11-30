@@ -5,7 +5,7 @@ import sqlite3
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Dict, Any, Optional
-from tools.database import get_db_connection
+from tools.database import get_current_org_id, get_db_connection
 from tools.approval import consume_approval
 
 
@@ -74,6 +74,7 @@ def insert_ledger_entry(
 
 
     # 2. Database Write
+    org_id = get_current_org_id()
     conn = None
     try:
         conn = get_db_connection()
@@ -82,8 +83,8 @@ def insert_ledger_entry(
         conn.execute("BEGIN IMMEDIATE")
         cursor = conn.cursor()
 
-        # Verify vendor exists
-        cursor.execute("SELECT id, name, status FROM vendors WHERE id = ?", (vendor_id,))
+        # Verify vendor exists in this organization
+        cursor.execute("SELECT id, name, status FROM vendors WHERE id = ? AND org_id = ?", (vendor_id, org_id))
         vendor = cursor.fetchone()
         if not vendor:
             conn.close()
@@ -104,8 +105,8 @@ def insert_ledger_entry(
         po_number = po_number.strip() if isinstance(po_number, str) else po_number
         if po_number:
             cursor.execute(
-                "SELECT vendor_id, approved_amount, status FROM purchase_orders WHERE po_number = ?",
-                (po_number,)
+                "SELECT vendor_id, approved_amount, status FROM purchase_orders WHERE po_number = ? AND org_id = ?",
+                (po_number, org_id)
             )
             purchase_order = cursor.fetchone()
             if not purchase_order:
@@ -120,8 +121,8 @@ def insert_ledger_entry(
 
             cursor.execute(
                 """SELECT COALESCE(SUM(amount), 0) AS committed
-                   FROM ledger WHERE po_number = ? AND status != 'rejected'""",
-                (po_number,)
+                   FROM ledger WHERE org_id = ? AND po_number = ? AND status != 'rejected'""",
+                (org_id, po_number)
             )
             committed = Decimal(str(cursor.fetchone()["committed"]))
             available = Decimal(str(purchase_order["approved_amount"])) - committed
@@ -137,17 +138,17 @@ def insert_ledger_entry(
 
         # Insert into ledger
         cursor.execute(
-            """INSERT INTO ledger (invoice_number, vendor_id, po_number, amount, currency, due_date, status, entered_by, notes)
-               VALUES (?, ?, ?, ?, ?, ?, 'pending', 'ai-clerk', ?)""",
-            (invoice_number, vendor_id, po_number, amount, currency, due_date, notes)
+            """INSERT INTO ledger (org_id, invoice_number, vendor_id, po_number, amount, currency, due_date, status, entered_by, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'ai-clerk', ?)""",
+            (org_id, invoice_number, vendor_id, po_number, amount, currency, due_date, notes)
         )
         ledger_entry_id = cursor.lastrowid
 
         # Record in processed_invoices for duplicate tracking
         cursor.execute(
-            """INSERT INTO processed_invoices (invoice_number, vendor_id, file_path, ledger_entry_id)
-               VALUES (?, ?, ?, ?)""",
-            (invoice_number, vendor_id, file_path, ledger_entry_id)
+            """INSERT INTO processed_invoices (org_id, invoice_number, vendor_id, file_path, ledger_entry_id)
+               VALUES (?, ?, ?, ?, ?)""",
+            (org_id, invoice_number, vendor_id, file_path, ledger_entry_id)
         )
 
         conn.commit()
@@ -170,12 +171,12 @@ def insert_ledger_entry(
             conn.rollback()
             duplicate = conn.execute(
                 """SELECT 1 FROM ledger
-                   WHERE vendor_id = ? AND UPPER(invoice_number) = UPPER(?)
+                   WHERE org_id = ? AND vendor_id = ? AND UPPER(invoice_number) = UPPER(?)
                    UNION ALL
                    SELECT 1 FROM processed_invoices
-                   WHERE UPPER(invoice_number) = UPPER(?)
+                   WHERE org_id = ? AND UPPER(invoice_number) = UPPER(?)
                    LIMIT 1""",
-                (vendor_id, invoice_number, invoice_number)
+                (org_id, vendor_id, invoice_number, org_id, invoice_number)
             ).fetchone()
             conn.close()
         if duplicate:

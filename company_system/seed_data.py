@@ -9,6 +9,15 @@ def seed_database(db_path: str) -> None:
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
 
+    # --- Default Demo Organization & User ---
+    cursor.execute(
+        "INSERT OR IGNORE INTO organizations (id, name, slug) VALUES (1, 'Radha Madhav Enterprises', 'radha-madhav')"
+    )
+    cursor.execute(
+        """INSERT OR IGNORE INTO users (id, email, name, password_hash, auth_provider, org_id, role)
+           VALUES (1, 'demo@radhamadhav.com', 'Demo User', NULL, 'demo', 1, 'admin')"""
+    )
+
     # --- Vendors ---
     vendors = [
         ('Acme Corp', 'TAX-AC-2024-001', 'billing@acmecorp.com', 'NET30', 'active'),
@@ -20,6 +29,21 @@ def seed_database(db_path: str) -> None:
         ('Mahindra Logistics Ltd.', 'TAX-MLL-27AABCM', 'ar@mahindralogistics.com', 'NET45', 'active'),
         ('Raymond Limited', 'TAX-RAY-27AAACR', 'invoices@raymond.in', 'NET30', 'active'),
         ('Blue Dart Express Ltd.', 'TAX-BDE-27AAACB', 'accounts@bluedart.com', 'NET30', 'suspended'),
+        ('Bharti Airtel Ltd.', 'TAX-AIR-27AAACB', 'enterprise@airtel.in', 'NET30', 'active'),
+        ('Lenovo India Pvt. Ltd.', 'TAX-LEN-29AABCL', 'ar@lenovo.com', 'NET30', 'active'),
+        ('Atlassian Pty Ltd.', 'TAX-ATL-99USAT1', 'billing@atlassian.com', 'NET30', 'active'),
+        ('Datadog Inc.', 'TAX-DDG-99USDD2', 'ar@datadoghq.com', 'NET30', 'active'),
+        ('Slack Technologies LLC', 'TAX-SLK-99USSL3', 'billing@slack.com', 'NET30', 'active'),
+        ('Zoom Video Communications', 'TAX-ZOM-99USZM4', 'ar@zoom.us', 'NET30', 'active'),
+        ('Zoho Corporation', 'TAX-ZOH-33AAACZ', 'accounts@zohocorp.com', 'NET30', 'active'),
+        ('HCL Technologies Ltd.', 'TAX-HCL-07AAACH', 'invoices@hcltech.com', 'NET45', 'active'),
+        ('Hyundai Motor India Ltd.', 'TAX-HYU-33AAACH', 'fleet.ar@hyundai.co.in', 'NET30', 'active'),
+        ('Amazon Web Services', 'TAX-AWS-99USAWS', 'aws-receivables@amazon.com', 'NET30', 'active'),
+        ('Dell Technologies', 'TAX-DEL-29AAACD', 'ar@dell.com', 'NET30', 'active'),
+        ('Infosys Limited', 'TAX-INF-29AAACI', 'billing@infosys.com', 'NET30', 'active'),
+        ('Wipro Limited', 'TAX-WIP-29AAACW', 'ar@wipro.com', 'NET30', 'active'),
+        ('Snowflake Inc.', 'TAX-SNW-99USSNW', 'billing@snowflake.com', 'NET30', 'active'),
+        ('Cloudflare Inc.', 'TAX-CFL-99USCFL', 'billing@cloudflare.com', 'NET30', 'active'),
     ]
     cursor.executemany(
         "INSERT OR IGNORE INTO vendors (name, tax_id, email, payment_terms, status) VALUES (?, ?, ?, ?, ?)",
@@ -37,6 +61,19 @@ def seed_database(db_path: str) -> None:
         ('PO-2026-102', 7, 'Q4 Regional Fleet & Freight', 2400.00, 'open'),
         ('PO-2026-103', 8, 'Corporate Uniforms & Merchandising', 4800.00, 'open'),
         ('PO-2026-104', 9, 'Priority Air Freight', 1200.00, 'open'),
+        ('PO-2026-201', 10, 'Enterprise Fiber & SIP Trunking', 2500.00, 'open'),
+        ('PO-2026-202', 11, 'ThinkPad Docks & Workstations', 5000.00, 'open'),
+        ('PO-2026-203', 12, 'Jira & Confluence Annual Seats', 1500.00, 'open'),
+        ('PO-2026-204', 13, 'APM & Log Observability', 3000.00, 'open'),
+        ('PO-2026-205', 14, 'Slack Enterprise Grid', 2000.00, 'open'),
+        ('PO-2026-206', 15, 'Zoom Rooms & Webinar Licenses', 1200.00, 'open'),
+        ('PO-2026-207', 16, 'Zoho People & CRM Add-ons', 2000.00, 'open'),
+        ('PO-2026-208', 17, 'SAP & Cloud Managed Ops', 6000.00, 'open'),
+        ('PO-2026-209', 18, 'Executive EV Fleet Lease', 4500.00, 'open'),
+        ('PO-2026-210', 19, 'AWS Production Cloud Usage', 8000.00, 'open'),
+        ('PO-2026-211', 20, 'PowerEdge Server Upgrade', 4000.00, 'open'),
+        ('PO-2026-212', 21, 'QA Automation & Testing Services', 4000.00, 'open'),
+        ('PO-2026-213', 22, 'SOC Security Monitoring', 2200.00, 'open'),
     ]
     cursor.executemany(
         "INSERT OR IGNORE INTO purchase_orders (po_number, vendor_id, description, approved_amount, status) VALUES (?, ?, ?, ?, ?)",

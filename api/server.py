@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, HTTPException, Response as FastAPIResponse, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, Response as FastAPIResponse, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,8 +19,16 @@ from pydantic import BaseModel
 import config
 from agent.core import AutonomousAgent, LITELLM_AVAILABLE
 from agent.verifier import OutcomeVerifier
+from api.auth import (
+    create_jwt,
+    decode_jwt,
+    hash_password,
+    verify_google_id_token,
+    verify_password,
+)
 from company_system.setup_db import initialize_database, reset_database
 from tools.approval import request_user_approval, set_approval_callback
+from tools.database import set_current_org_id
 from tools.ledger import insert_ledger_entry
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -49,6 +57,7 @@ class StartRunRequest(BaseModel):
     filename: Optional[str] = None
     context: Optional[str] = None
     model_name: Optional[str] = None
+    agent_mode: Optional[str] = None
     approval_threshold: Optional[float] = None
     auto_approve: bool = False
 
@@ -60,8 +69,46 @@ class ApprovalRequest(BaseModel):
 class StartBatchRequest(BaseModel):
     filenames: List[str]
     model_name: Optional[str] = None
+    agent_mode: Optional[str] = None
     approval_threshold: Optional[float] = None
     auto_approve: bool = False
+
+
+class CreateVendorRequest(BaseModel):
+    name: str
+    tax_id: Optional[str] = None
+    email: Optional[str] = None
+    payment_terms: str = "NET30"
+    status: str = "active"
+
+
+class VendorStatusRequest(BaseModel):
+    status: str
+
+
+class CreatePORequest(BaseModel):
+    po_number: str
+    vendor_id: int
+    description: str = ""
+    approved_amount: float
+    status: str = "open"
+
+
+class SignupRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+    organization_name: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class GoogleAuthRequest(BaseModel):
+    id_token: str
+    organization_name: Optional[str] = None
 
 
 _RUN_LOCK = threading.Lock()
@@ -70,11 +117,56 @@ _BATCH_LOCK = threading.Lock()
 _BATCHES: Dict[str, Dict[str, Any]] = {}
 
 
-def _query_table(table_name: str, order_by: str = "id DESC") -> List[Dict[str, Any]]:
+def _get_auth_context(request: Request) -> Dict[str, Any]:
+    """Extract and verify JWT from cookie or Authorization header; default org_id=1 for demo/tests."""
+    token = request.cookies.get("afc_jwt")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+    if token:
+        claims = decode_jwt(token)
+        if claims and claims.get("org_id"):
+            return {
+                "authenticated": True,
+                "user_id": claims.get("user_id"),
+                "email": claims.get("email"),
+                "name": claims.get("name"),
+                "org_id": int(claims["org_id"]),
+                "org_name": claims.get("org_name"),
+                "mode": claims.get("mode", "jwt"),
+            }
+    return {
+        "authenticated": False,
+        "user_id": None,
+        "email": None,
+        "name": "Demo User",
+        "org_id": 1,
+        "org_name": "Radha Madhav Enterprises",
+        "mode": "demo",
+    }
+
+
+def _issue_auth_cookie(response: FastAPIResponse, claims: Dict[str, Any]) -> str:
+    token = create_jwt(claims, expires_hours=24)
+    response.set_cookie(
+        key="afc_jwt",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=86400,
+    )
+    return token
+
+
+def _query_table(table_name: str, order_by: str = "id DESC", org_id: int = 1) -> List[Dict[str, Any]]:
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute(f"SELECT * FROM {table_name} ORDER BY {order_by}").fetchall()
+        rows = conn.execute(
+            f"SELECT * FROM {table_name} WHERE org_id = ? ORDER BY {order_by}",
+            (org_id,),
+        ).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -96,24 +188,165 @@ def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "model_name": config.MODEL_NAME,
+        "agent_mode": config.AGENT_MODE,
         "litellm_available": LITELLM_AVAILABLE,
         "has_api_key": agent._check_api_credentials(),
         "approval_threshold": config.APPROVAL_THRESHOLD,
+        "google_client_id": os.getenv("GOOGLE_CLIENT_ID", "").strip() or None,
     }
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request) -> Dict[str, Any]:
+    return _get_auth_context(request)
+
+
+@app.post("/api/auth/signup")
+def signup(req: SignupRequest, response: FastAPIResponse) -> Dict[str, Any]:
+    email = req.email.strip().lower()
+    name = req.name.strip()
+    org_name = req.organization_name.strip()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Valid email is required.")
+    if len(req.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    if not name or not org_name:
+        raise HTTPException(status_code=400, detail="Name and organization name are required.")
+
+    import re as _re
+    base_slug = _re.sub(r"[^a-z0-9]+", "-", org_name.lower()).strip("-") or "org"
+    slug = f"{base_slug}-{uuid.uuid4().hex[:6]}"
+    pw_hash = hash_password(req.password)
+
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        if existing:
+            raise HTTPException(status_code=409, detail="An account with this email already exists.")
+        cur = conn.execute(
+            "INSERT INTO organizations (name, slug) VALUES (?, ?)",
+            (org_name, slug),
+        )
+        org_id = cur.lastrowid
+        u_cur = conn.execute(
+            """INSERT INTO users (email, name, password_hash, auth_provider, org_id, role)
+               VALUES (?, ?, ?, 'local', ?, 'admin')""",
+            (email, name, pw_hash, org_id),
+        )
+        user_id = u_cur.lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+
+    claims = {
+        "user_id": user_id,
+        "email": email,
+        "name": name,
+        "org_id": org_id,
+        "org_name": org_name,
+        "mode": "jwt",
+    }
+    _issue_auth_cookie(response, claims)
+    return {"authenticated": True, **claims, "workspace": org_name, "user": name}
+
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest, response: FastAPIResponse) -> Dict[str, Any]:
+    email = req.email.strip().lower()
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            """SELECT u.id, u.email, u.name, u.password_hash, u.org_id, o.name AS org_name
+               FROM users u
+               JOIN organizations o ON u.org_id = o.id
+               WHERE u.email = ?""",
+            (email,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if not row or not row["password_hash"] or not verify_password(req.password, row["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    claims = {
+        "user_id": row["id"],
+        "email": row["email"],
+        "name": row["name"],
+        "org_id": row["org_id"],
+        "org_name": row["org_name"],
+        "mode": "jwt",
+    }
+    _issue_auth_cookie(response, claims)
+    return {"authenticated": True, **claims, "workspace": row["org_name"], "user": row["name"]}
+
+
+@app.post("/api/auth/google")
+def login_google(req: GoogleAuthRequest, response: FastAPIResponse) -> Dict[str, Any]:
+    info = verify_google_id_token(req.id_token)
+    if not info or not info.get("email"):
+        raise HTTPException(status_code=401, detail="Invalid or unconfigured Google ID token.")
+    email = str(info["email"]).strip().lower()
+    name = str(info.get("name") or email.split("@")[0]).strip()
+
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            """SELECT u.id, u.email, u.name, u.org_id, o.name AS org_name
+               FROM users u
+               JOIN organizations o ON u.org_id = o.id
+               WHERE u.email = ?""",
+            (email,),
+        ).fetchone()
+        if row:
+            user_id, org_id, org_name = row["id"], row["org_id"], row["org_name"]
+        else:
+            org_name = (req.organization_name or f"{name}'s Workspace").strip()
+            import re as _re
+            base_slug = _re.sub(r"[^a-z0-9]+", "-", org_name.lower()).strip("-") or "org"
+            slug = f"{base_slug}-{uuid.uuid4().hex[:6]}"
+            org_id = conn.execute(
+                "INSERT INTO organizations (name, slug) VALUES (?, ?)",
+                (org_name, slug),
+            ).lastrowid
+            user_id = conn.execute(
+                """INSERT INTO users (email, name, password_hash, auth_provider, org_id, role)
+                   VALUES (?, ?, NULL, 'google', ?, 'admin')""",
+                (email, name, org_id),
+            ).lastrowid
+            conn.commit()
+    finally:
+        conn.close()
+
+    claims = {
+        "user_id": user_id,
+        "email": email,
+        "name": name,
+        "org_id": org_id,
+        "org_name": org_name,
+        "mode": "google",
+    }
+    _issue_auth_cookie(response, claims)
+    return {"authenticated": True, **claims, "workspace": org_name, "user": name}
 
 
 @app.post("/api/auth/demo")
 def login_demo(response: FastAPIResponse) -> Dict[str, Any]:
-    """Issue a lightweight demo session cookie for the pre-seeded workspace."""
-    response.set_cookie(
-        key="afc_session",
-        value="demo_radha_madhav",
-        httponly=True,
-        samesite="lax",
-    )
+    """Issue a signed JWT session cookie for the pre-seeded Demo Organization (org_id=1)."""
+    claims = {
+        "user_id": 1,
+        "email": "demo@radhamadhav.com",
+        "name": "Demo User",
+        "org_id": 1,
+        "org_name": "Radha Madhav Enterprises",
+        "mode": "demo",
+    }
+    _issue_auth_cookie(response, claims)
     return {
         "authenticated": True,
-        "mode": "demo",
+        **claims,
         "user": "Demo User",
         "workspace": "Radha Madhav Enterprises",
     }
@@ -121,6 +354,7 @@ def login_demo(response: FastAPIResponse) -> Dict[str, Any]:
 
 @app.post("/api/auth/logout")
 def logout_demo(response: FastAPIResponse) -> Dict[str, Any]:
+    response.delete_cookie("afc_jwt")
     response.delete_cookie("afc_session")
     return {"authenticated": False}
 
@@ -256,7 +490,8 @@ def _derive_decision(result: Dict[str, Any]) -> str:
     return "Held for AP Review"
 
 
-def _execute_run_worker(run_id: str, req: StartRunRequest) -> None:
+def _execute_run_worker(run_id: str, req: StartRunRequest, org_id: int = 1) -> None:
+    set_current_org_id(org_id)
     run_state = _RUNS[run_id]
     ev_queue: queue.Queue = run_state["queue"]
 
@@ -288,7 +523,7 @@ def _execute_run_worker(run_id: str, req: StartRunRequest) -> None:
         set_approval_callback(approval_handler)
         try:
             model = None if req.model_name == "Deterministic Engine" else req.model_name
-            agent = AutonomousAgent(model_name=model)
+            agent = AutonomousAgent(model_name=model, mode=req.agent_mode)
             effective_task = (
                 f"{req.task}\n\n[Prior Context: {req.context}]"
                 if req.context
@@ -323,25 +558,17 @@ def _execute_run_worker(run_id: str, req: StartRunRequest) -> None:
     ]
     reason_text = " | ".join(filter(None, reasons)) or result.get("final_response")
 
-    conn = sqlite3.connect(config.DB_PATH)
-    try:
-        conn.execute(
-            """INSERT INTO process_runs (task, invoice_number, vendor_name, amount, status, decision, reason, report)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                req.task,
-                invoice_data.get("invoice_number"),
-                invoice_data.get("vendor_name"),
-                invoice_data.get("total_amount"),
-                result.get("status", "UNKNOWN"),
-                decision,
-                reason_text,
-                result.get("report"),
-            ),
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    _record_process_run(
+        task=req.task,
+        invoice_number=invoice_data.get("invoice_number"),
+        vendor_name=invoice_data.get("vendor_name"),
+        amount=invoice_data.get("total_amount"),
+        status=result.get("status", "UNKNOWN"),
+        decision=decision,
+        reason=reason_text,
+        report=result.get("report"),
+        org_id=org_id,
+    )
 
     final_payload = {
         "run_id": run_id,
@@ -363,7 +590,8 @@ def _execute_run_worker(run_id: str, req: StartRunRequest) -> None:
 
 
 @app.post("/api/runs/start")
-def start_run(req: StartRunRequest) -> Dict[str, Any]:
+def start_run(req: StartRunRequest, request: Request) -> Dict[str, Any]:
+    auth = _get_auth_context(request)
     run_id = uuid.uuid4().hex[:12]
     _RUNS[run_id] = {
         "queue": queue.Queue(),
@@ -371,7 +599,11 @@ def start_run(req: StartRunRequest) -> Dict[str, Any]:
         "approval_event": None,
         "approval_result": False,
     }
-    thread = threading.Thread(target=_execute_run_worker, args=(run_id, req), daemon=True)
+    thread = threading.Thread(
+        target=_execute_run_worker,
+        args=(run_id, req, auth["org_id"]),
+        daemon=True,
+    )
     thread.start()
     return {"run_id": run_id}
 
@@ -407,19 +639,107 @@ def approve_run(run_id: str, body: ApprovalRequest) -> Dict[str, Any]:
 
 
 @app.get("/api/runs")
-def list_runs() -> Dict[str, Any]:
-    return {"runs": _query_table("process_runs")}
+def list_runs(request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
+    return {"runs": _query_table("process_runs", org_id=org_id)}
 
 
 @app.get("/api/erp/state")
-def get_erp_state() -> Dict[str, Any]:
+def get_erp_state(request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
     return {
-        "vendors": _query_table("vendors", "id ASC"),
-        "purchase_orders": _query_table("purchase_orders", "id ASC"),
-        "ledger": _query_table("ledger", "id DESC"),
-        "processed_invoices": _query_table("processed_invoices", "id DESC"),
-        "approval_events": _query_table("approval_events", "id DESC"),
+        "vendors": _query_table("vendors", "id ASC", org_id=org_id),
+        "purchase_orders": _query_table("purchase_orders", "id ASC", org_id=org_id),
+        "ledger": _query_table("ledger", "id DESC", org_id=org_id),
+        "processed_invoices": _query_table("processed_invoices", "id DESC", org_id=org_id),
+        "approval_events": _query_table("approval_events", "id DESC", org_id=org_id),
     }
+
+
+@app.post("/api/erp/vendors")
+def create_vendor(req: CreateVendorRequest, request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Vendor name is required.")
+    status = req.status.strip().lower()
+    if status not in {"active", "suspended", "blacklisted"}:
+        raise HTTPException(status_code=400, detail="Invalid vendor status.")
+    tax_id = req.tax_id.strip() if req.tax_id and req.tax_id.strip() else None
+    email = req.email.strip() if req.email and req.email.strip() else None
+
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        cur = conn.execute(
+            """INSERT INTO vendors (org_id, name, tax_id, email, payment_terms, status)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (org_id, name, tax_id, email, req.payment_terms.strip() or "NET30", status),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM vendors WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return {"vendor": dict(row)}
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="A vendor with that Tax ID already exists in this organization.")
+    finally:
+        conn.close()
+
+
+@app.patch("/api/erp/vendors/{vendor_id}/status")
+def update_vendor_status(vendor_id: int, req: VendorStatusRequest, request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
+    status = req.status.strip().lower()
+    if status not in {"active", "suspended", "blacklisted"}:
+        raise HTTPException(status_code=400, detail="Status must be active, suspended, or blacklisted.")
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        cur = conn.execute(
+            "UPDATE vendors SET status = ? WHERE id = ? AND org_id = ?",
+            (status, vendor_id, org_id),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Vendor not found in organization.")
+        row = conn.execute("SELECT * FROM vendors WHERE id = ?", (vendor_id,)).fetchone()
+        return {"vendor": dict(row)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/erp/purchase-orders")
+def create_purchase_order(req: CreatePORequest, request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
+    po_number = req.po_number.strip()
+    if not po_number:
+        raise HTTPException(status_code=400, detail="PO number is required.")
+    if req.approved_amount <= 0:
+        raise HTTPException(status_code=400, detail="Approved amount must be greater than zero.")
+    po_status = req.status.strip().lower()
+    if po_status not in {"open", "fulfilled", "cancelled"}:
+        raise HTTPException(status_code=400, detail="Invalid PO status.")
+
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        vendor = conn.execute(
+            "SELECT id FROM vendors WHERE id = ? AND org_id = ?",
+            (req.vendor_id, org_id),
+        ).fetchone()
+        if not vendor:
+            raise HTTPException(status_code=404, detail="Vendor not found in organization.")
+        cur = conn.execute(
+            """INSERT INTO purchase_orders (org_id, po_number, vendor_id, description, approved_amount, status)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (org_id, po_number, req.vendor_id, req.description.strip(), float(req.approved_amount), po_status),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM purchase_orders WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return {"purchase_order": dict(row)}
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail=f"PO '{po_number}' already exists in this organization.")
+    finally:
+        conn.close()
 
 
 @app.post("/api/erp/reset")
@@ -497,20 +817,21 @@ def _record_process_run(
     decision: str,
     reason: Optional[str],
     report: Optional[str],
+    org_id: int = 1,
 ) -> None:
     conn = sqlite3.connect(config.DB_PATH)
     try:
         conn.execute(
-            """INSERT INTO process_runs (task, invoice_number, vendor_name, amount, status, decision, reason, report)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (task, invoice_number, vendor_name, amount, status, decision, reason, report),
+            """INSERT INTO process_runs (org_id, task, invoice_number, vendor_name, amount, status, decision, reason, report)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (org_id, task, invoice_number, vendor_name, amount, status, decision, reason, report),
         )
         conn.commit()
     finally:
         conn.close()
 
 
-def _resolve_vendor_id(vendor_name: str, steps: List[Dict[str, Any]]) -> Optional[int]:
+def _resolve_vendor_id(vendor_name: str, steps: List[Dict[str, Any]], org_id: int = 1) -> Optional[int]:
     """Resolve vendor_id from query_database steps or directly from SQLite vendors table."""
     vendor_key = (vendor_name or "").strip().casefold()
     if not vendor_key:
@@ -527,7 +848,7 @@ def _resolve_vendor_id(vendor_name: str, steps: List[Dict[str, Any]]) -> Optiona
                         or vendor_key.split()[:1] == vname.split()[:1]
                     ):
                         return int(v["id"])
-    rows = _query_table("vendors", "id ASC")
+    rows = _query_table("vendors", "id ASC", org_id=org_id)
     for v in rows:
         vname = str(v.get("name", "")).casefold()
         if (
@@ -540,8 +861,9 @@ def _resolve_vendor_id(vendor_name: str, steps: List[Dict[str, Any]]) -> Optiona
     return None
 
 
-def _execute_batch_worker(batch_id: str, req: StartBatchRequest) -> None:
+def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1) -> None:
     """Non-blocking Park & Resume batch worker: never stalls the queue on human approval."""
+    set_current_org_id(org_id)
     with _BATCH_LOCK:
         item_ids = [item["item_id"] for item in _BATCHES[batch_id]["items"]]
 
@@ -568,7 +890,7 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest) -> None:
             set_approval_callback(non_blocking_approval_handler)
             try:
                 model = None if req.model_name == "Deterministic Engine" else req.model_name
-                agent = AutonomousAgent(model_name=model)
+                agent = AutonomousAgent(model_name=model, mode=req.agent_mode)
                 result = agent.run(f"Process {filename}", verbose=False)
             except Exception as exc:
                 result = {
@@ -601,7 +923,7 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest) -> None:
         }
 
         if parked_approval:
-            vendor_id = _resolve_vendor_id(str(vendor_name or ""), steps)
+            vendor_id = _resolve_vendor_id(str(vendor_name or ""), steps, org_id=org_id)
             with _BATCH_LOCK:
                 item["status"] = "WAITING_FOR_APPROVAL"
                 item["decision"] = "Awaiting Approval"
@@ -645,6 +967,7 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest) -> None:
             decision=decision,
             reason=reason_text,
             report=result.get("report"),
+            org_id=org_id,
         )
 
         with _BATCH_LOCK:
@@ -745,7 +1068,8 @@ def _serialize_batch(batch: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @app.post("/api/batch/start")
-def start_batch(req: StartBatchRequest) -> Dict[str, Any]:
+def start_batch(req: StartBatchRequest, request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
     if not req.filenames:
         raise HTTPException(status_code=400, detail="Select at least one invoice file to queue.")
     clean_names: List[str] = []
@@ -781,37 +1105,49 @@ def start_batch(req: StartBatchRequest) -> Dict[str, Any]:
     with _BATCH_LOCK:
         _BATCHES[batch_id] = {
             "batch_id": batch_id,
+            "org_id": org_id,
             "created_at": created_at,
             "completed": False,
             "items": items,
         }
         _save_batch_db(_BATCHES[batch_id])
 
-    thread = threading.Thread(target=_execute_batch_worker, args=(batch_id, req), daemon=True)
+    thread = threading.Thread(
+        target=_execute_batch_worker,
+        args=(batch_id, req, org_id),
+        daemon=True,
+    )
     thread.start()
     return _serialize_batch(_BATCHES[batch_id])
 
 
 @app.get("/api/batches")
-def list_batches() -> Dict[str, Any]:
+def list_batches(request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
     with _BATCH_LOCK:
         _load_batches_db()
-        batches = [_serialize_batch(b) for b in reversed(list(_BATCHES.values()))]
+        batches = [
+            _serialize_batch(b)
+            for b in reversed(list(_BATCHES.values()))
+            if int(b.get("org_id", 1)) == org_id
+        ]
     return {"batches": batches}
 
 
 @app.get("/api/batch/{batch_id}")
-def get_batch(batch_id: str) -> Dict[str, Any]:
+def get_batch(batch_id: str, request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
     with _BATCH_LOCK:
         _load_batches_db()
         batch = _BATCHES.get(batch_id)
-        if not batch:
+        if not batch or int(batch.get("org_id", 1)) != org_id:
             raise HTTPException(status_code=404, detail="Batch not found")
         return _serialize_batch(batch)
 
 
-def _decide_batch_item_locked(batch_id: str, item: Dict[str, Any], approved: bool) -> None:
+def _decide_batch_item_locked(batch_id: str, item: Dict[str, Any], approved: bool, org_id: int = 1) -> None:
     """Resolve a parked WAITING_FOR_APPROVAL item (Phase 2: Ledger Insert + Verification)."""
+    set_current_org_id(org_id)
     payload = item.get("pending_payload") or {}
     filename = item["filename"]
     if not approved:
@@ -828,6 +1164,7 @@ def _decide_batch_item_locked(batch_id: str, item: Dict[str, Any], approved: boo
             decision="Approval Declined",
             reason=item["reason"],
             report=None,
+            org_id=org_id,
         )
         return
 
@@ -925,45 +1262,48 @@ def _decide_batch_item_locked(batch_id: str, item: Dict[str, Any], approved: boo
 
 
 @app.post("/api/batch/{batch_id}/items/{item_id}/decide")
-def decide_batch_item(batch_id: str, item_id: str, body: ApprovalRequest) -> Dict[str, Any]:
+def decide_batch_item(batch_id: str, item_id: str, body: ApprovalRequest, request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
     with _BATCH_LOCK:
         _load_batches_db()
         batch = _BATCHES.get(batch_id)
-        if not batch:
+        if not batch or int(batch.get("org_id", 1)) != org_id:
             raise HTTPException(status_code=404, detail="Batch not found")
         item = next((i for i in batch["items"] if i["item_id"] == item_id), None)
         if not item:
             raise HTTPException(status_code=404, detail="Batch item not found")
         if item["status"] != "WAITING_FOR_APPROVAL":
             raise HTTPException(status_code=400, detail="Item is not waiting for approval")
-        _decide_batch_item_locked(batch_id, item, body.approved)
+        _decide_batch_item_locked(batch_id, item, body.approved, org_id=org_id)
         _save_batch_db(batch)
         return _serialize_batch(batch)
 
 
 @app.post("/api/batch/{batch_id}/approve-all")
-def approve_all_batch_items(batch_id: str) -> Dict[str, Any]:
+def approve_all_batch_items(batch_id: str, request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
     with _BATCH_LOCK:
         _load_batches_db()
         batch = _BATCHES.get(batch_id)
-        if not batch:
+        if not batch or int(batch.get("org_id", 1)) != org_id:
             raise HTTPException(status_code=404, detail="Batch not found")
         for item in batch["items"]:
             if item["status"] == "WAITING_FOR_APPROVAL":
-                _decide_batch_item_locked(batch_id, item, True)
+                _decide_batch_item_locked(batch_id, item, True, org_id=org_id)
         _save_batch_db(batch)
         return _serialize_batch(batch)
 
 
 @app.post("/api/ledger/{ledger_id}/pay")
-def pay_ledger_entry(ledger_id: int) -> Dict[str, Any]:
+def pay_ledger_entry(ledger_id: int, request: Request) -> Dict[str, Any]:
     """Simulate a B2B payout for an approved/pending ledger entry and mark it paid."""
+    org_id = _get_auth_context(request)["org_id"]
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
-            "SELECT id, invoice_number, vendor_id, amount, currency, status, notes FROM ledger WHERE id = ?",
-            (ledger_id,),
+            "SELECT id, invoice_number, vendor_id, amount, currency, status, notes FROM ledger WHERE id = ? AND org_id = ?",
+            (ledger_id, org_id),
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Ledger entry not found")

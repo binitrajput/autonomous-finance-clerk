@@ -410,3 +410,56 @@ def test_17_batch_queue_non_blocking_park_and_resume():
     items_after = {item["filename"]: item for item in decided.json()["items"]}
     assert items_after["acme_corp_INV-2024-0042.json"]["status"] == "COMPLETED"
     assert items_after["acme_corp_INV-2024-0042.json"]["ledger_entry_id"] is not None
+
+
+def test_18_multi_tenant_jwt_auth_and_erp_crud():
+    """Organizations sign up with JWT, manage their own vendors/POs, and stay isolated."""
+    from fastapi.testclient import TestClient
+    from api.server import app
+
+    client = TestClient(app)
+    signup = client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Priya Sharma",
+            "email": "priya@zamp-org.io",
+            "password": "password123",
+            "organization_name": "Zamp Demo Org",
+        },
+    )
+    assert signup.status_code == 200
+    assert signup.json()["org_id"] > 1
+
+    # Isolated empty ERP for new organization
+    erp = client.get("/api/erp/state").json()
+    assert len(erp["vendors"]) == 0
+    assert len(erp["purchase_orders"]) == 0
+
+    # Create vendor & PO inside this organization
+    v_res = client.post(
+        "/api/erp/vendors",
+        json={"name": "Bharti Airtel Ltd.", "tax_id": "TAX-ORG2-AIR", "payment_terms": "NET30"},
+    )
+    assert v_res.status_code == 200
+    vendor_id = v_res.json()["vendor"]["id"]
+
+    po_res = client.post(
+        "/api/erp/purchase-orders",
+        json={
+            "po_number": "PO-2026-201",
+            "vendor_id": vendor_id,
+            "approved_amount": 2500.0,
+            "description": "Org-2 Fiber Circuit",
+        },
+    )
+    assert po_res.status_code == 200
+    assert po_res.json()["purchase_order"]["po_number"] == "PO-2026-201"
+
+    # Suspend and re-activate vendor
+    st1 = client.patch(f"/api/erp/vendors/{vendor_id}/status", json={"status": "suspended"})
+    assert st1.status_code == 200
+    assert st1.json()["vendor"]["status"] == "suspended"
+
+    st2 = client.patch(f"/api/erp/vendors/{vendor_id}/status", json={"status": "active"})
+    assert st2.status_code == 200
+    assert st2.json()["vendor"]["status"] == "active"

@@ -1,9 +1,22 @@
 """Database tool for querying company database."""
 
+from contextvars import ContextVar
 import sqlite3
 import re
 from typing import Dict, Any, List
 import config
+
+CURRENT_ORG_ID: ContextVar[int] = ContextVar("current_org_id", default=1)
+
+
+def get_current_org_id() -> int:
+    """Return the active organization ID for the current request/worker context."""
+    return CURRENT_ORG_ID.get()
+
+
+def set_current_org_id(org_id: int):
+    """Set the active organization ID and return the ContextVar reset token."""
+    return CURRENT_ORG_ID.set(int(org_id or 1))
 
 
 def get_db_connection():

@@ -22,6 +22,8 @@ interface AppHeaderProps {
   onTabChange: (tab: TabId) => void;
   onSelectErpSection: (section: SectionKey) => void;
   runCount: number;
+  userName?: string;
+  workspaceName?: string;
   onOpenAuth: () => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
@@ -32,6 +34,8 @@ export function AppHeader({
   onTabChange,
   onSelectErpSection,
   runCount,
+  userName = 'Demo User',
+  workspaceName = 'Radha Madhav Enterprises',
   onOpenAuth,
   onOpenSettings,
   onSignOut,
@@ -203,10 +207,10 @@ export function AppHeader({
                   />
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-[#172033]">
-                      Demo User
+                      {userName}
                     </p>
                     <p className="truncate text-[11px] text-[#64748B]">
-                      Radha Madhav Enterprises
+                      {workspaceName}
                     </p>
                   </div>
                 </div>

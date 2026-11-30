@@ -1,7 +1,8 @@
 # 🤖 Autonomous AI Task Worker — Finance & Operations Clerk
 
-[![Tests](https://img.shields.io/badge/Tests-17%2F17%20Passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-18%2F18%20Passing-brightgreen.svg)]()
 [![Architecture](https://img.shields.io/badge/Architecture-Hybrid%20LLM%20%2B%20Deterministic-blue.svg)]()
+[![Multi-Tenant](https://img.shields.io/badge/Auth-HS256%20JWT%20%2B%20Org%20Isolation-slate.svg)]()
 [![Model-Agnostic](https://img.shields.io/badge/LLM-Groq%20%7C%20Gemini%20%7C%20OpenAI%20%7C%20Claude-purple.svg)]()
 [![Verification](https://img.shields.io/badge/Audit-Independent%20DB%20Verification-emerald.svg)]()
 
@@ -34,6 +35,13 @@ Rather than burning 6–9 heavy LLM tool-calling turns (~15,000+ tokens) on dete
 - **No Head-of-Line Blocking:** When processing a batch of invoices, `<= threshold` items auto-complete and post to the ledger immediately, while `> threshold` items park as `WAITING_FOR_APPROVAL` and the worker immediately continues through the rest of the queue.
 - **SQLite Persistence (`batch_runs`):** Batch state, token metrics, and parked approval payloads persist in SQLite across server restarts. Users can return anytime and approve/reject parked invoices individually or via **Approve All Pending**.
 - **Live FinOps Telemetry & Voice:** Includes a hideable **Show Live Token Usage** toggle in System Settings (per-run, per-invoice, and batch totals) and hybrid live char-by-char voice streaming (`SpeechRecognition` + Groq `whisper-large-v3-turbo`).
+
+### Multi-Tenant Organization Workspaces, ERP CRUD & Plug-and-Play AI
+- **Stateless HS256 JWT + Optional Google OAuth (`api/auth.py`):** Sign up to create an isolated private organization workspace (`POST /api/auth/signup`), sign in (`POST /api/auth/login` or optional Google ID token via `POST /api/auth/google`), or enter immediately via **1-Click Demo Workspace** (`Radha Madhav Enterprises`).
+- **Row-Level `org_id` Isolation:** `vendors`, `purchase_orders`, `ledger`, `processed_invoices`, `approval_events`, `process_runs`, and `batch_runs` are all scoped by `org_id` with `ContextVar` propagation into background workers.
+- **Self-Serve ERP CRUD (`ErpExplorer.tsx`):** Organizations can add vendors (`POST /api/erp/vendors`), toggle vendor status (`active`/`suspended`/`blacklisted`), and create Purchase Orders (`POST /api/erp/purchase-orders`).
+- **Plug-and-Play Model & Pipeline Switcher (`SettingsModal.tsx`):** Switch models (`Groq`, `Gemini`, `Deterministic Engine`) and pipeline modes (`Hybrid` vs `ReAct`) at runtime.
+- **Enterprise PDF Fixtures (`scripts/generate_enterprise_pdfs.py`):** Includes 18 enterprise PDFs with real vector SVG/PNG brand logos (Airtel, HCL, Lenovo, Hyundai, AWS, Dell, Infosys, Wipro, Datadog, Slack, Zoom, Zoho, Atlassian, Snowflake, Cloudflare, TCS, Raymond) across 5 invoice layouts.
 
 ### Production Scaling Roadmap (10,000+ Invoices/Day)
 | Component | Current Single-Node Prototype | Production Enterprise Target |
@@ -192,7 +200,7 @@ The case-study output is an invoice decision and its evidence. A successful run 
 
 ---
 
-## 🧪 Automated Test Suite (17/17 Passing)
+## 🧪 Automated Test Suite (18/18 Passing)
 
 Run the test suite:
 ```bash
@@ -217,6 +225,7 @@ pytest tests/ -v
 15. `test_15_ledger_write_enforces_amount_vendor_and_purchase_order_rules`: Rejects nonpositive amounts, inactive vendors, mismatched or invalid purchase orders, and PO budget overruns before writing.
 16. `test_16_hybrid_mode_uses_single_intent_call_and_tracks_tokens`: Verifies Hybrid Mode makes 1 lightweight LLM call and tracks prompt/completion/total tokens.
 17. `test_17_batch_queue_non_blocking_park_and_resume`: Verifies the non-blocking batch queue parks `> threshold` invoices while completing `<= threshold` items, then posts parked items on approval.
+18. `test_18_multi_tenant_jwt_auth_and_erp_crud`: Verifies JWT organization signup, empty isolated ERP workspace, vendor/PO creation, and vendor status toggling.
 
 Tests force deterministic mode and reset the local SQLite database to its seed state before each scenario. They do not exercise live provider/API behavior.
 

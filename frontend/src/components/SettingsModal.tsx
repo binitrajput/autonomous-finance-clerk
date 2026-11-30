@@ -8,6 +8,10 @@ interface SettingsModalProps {
   isRunning: boolean;
   resetting: boolean;
   showTokenUsage: boolean;
+  selectedModel: string;
+  agentMode: 'hybrid' | 'react';
+  onChangeModel: (model: string) => void;
+  onChangeAgentMode: (mode: 'hybrid' | 'react') => void;
   onToggleTokenUsage: () => void;
   onClose: () => void;
   onRequestReset: () => void;
@@ -20,6 +24,10 @@ export function SettingsModal({
   isRunning,
   resetting,
   showTokenUsage,
+  selectedModel,
+  agentMode,
+  onChangeModel,
+  onChangeAgentMode,
   onToggleTokenUsage,
   onClose,
   onRequestReset,
@@ -60,13 +68,34 @@ export function SettingsModal({
 
         <div className="mt-4 space-y-3 text-xs">
           <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-[#64748B]">
-                <Cpu className="h-3.5 w-3.5" /> Active AI Model
+                <Cpu className="h-3.5 w-3.5" /> AI Model (Plug &amp; Play)
               </span>
-              <span className="font-mono font-medium text-[#172033]">
-                {health?.has_api_key ? health.model_name : 'Deterministic Engine'}
-              </span>
+              <select
+                value={selectedModel}
+                onChange={(e) => onChangeModel(e.target.value)}
+                className="max-w-[205px] rounded-md border border-[#E2E8F0] bg-white px-2 py-1 font-mono text-[11px] text-[#172033] focus:border-[#111827] focus:outline-none"
+              >
+                <option value="">
+                  Server Default ({health?.has_api_key ? health.model_name : 'Deterministic'})
+                </option>
+                <option value="groq/openai/gpt-oss-20b">groq/openai/gpt-oss-20b</option>
+                <option value="groq/llama-3.3-70b-versatile">groq/llama-3.3-70b-versatile</option>
+                <option value="gemini/gemini-2.5-flash">gemini/gemini-2.5-flash</option>
+                <option value="Deterministic Engine">Deterministic Engine (Offline)</option>
+              </select>
+            </div>
+            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2.5">
+              <span className="text-[#64748B]">Agent Pipeline Mode</span>
+              <select
+                value={agentMode}
+                onChange={(e) => onChangeAgentMode(e.target.value as 'hybrid' | 'react')}
+                className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#172033] focus:border-[#111827] focus:outline-none"
+              >
+                <option value="hybrid">Hybrid (1-Call LLM + Deterministic)</option>
+                <option value="react">ReAct (Multi-Step LLM Loop)</option>
+              </select>
             </div>
             <div className="mt-2.5 flex items-center justify-between border-t border-[#E2E8F0] pt-2.5">
               <span className="text-[#64748B]">Approval Threshold</span>

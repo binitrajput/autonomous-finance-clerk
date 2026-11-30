@@ -48,6 +48,7 @@ interface BatchQueuePanelProps {
   threshold: number;
   autoApprove: boolean;
   modelName?: string;
+  agentMode?: 'hybrid' | 'react';
   showTokenUsage: boolean;
   onRefreshData: () => Promise<void> | void;
   onShowToast: (type: 'success' | 'error', message: string) => void;
@@ -114,6 +115,7 @@ export function BatchQueuePanel({
   threshold,
   autoApprove,
   modelName,
+  agentMode = 'hybrid',
   showTokenUsage,
   onRefreshData,
   onShowToast,
@@ -194,7 +196,8 @@ export function BatchQueuePanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           filenames: selectedFiles,
-          model_name: modelName,
+          model_name: modelName || undefined,
+          agent_mode: agentMode,
           approval_threshold: threshold,
           auto_approve: autoApprove,
         }),

@@ -23,7 +23,7 @@ import { ErpExplorer, type SectionKey } from './components/ErpExplorer';
 import { ConfirmResetModal } from './components/ConfirmResetModal';
 import { AuthModal } from './components/AuthModal';
 import { PaymentModal, type PaymentSuccessInfo, type PaymentTarget } from './components/PaymentModal';
-import { LoginView } from './components/LoginView';
+import { LoginView, type AuthUserInfo } from './components/LoginView';
 import { SettingsModal } from './components/SettingsModal';
 import { CommandBar } from './components/CommandBar';
 import { BatchQueuePanel } from './components/BatchQueuePanel';
@@ -74,7 +74,22 @@ export function App() {
   const [resetModalOpen, setResetModalOpen] = useState<boolean>(false);
   const [resetting, setResetting] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [selectedModel, setSelectedModel] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('afc_model') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [agentMode, setAgentMode] = useState<'hybrid' | 'react'>(() => {
+    try {
+      return window.localStorage.getItem('afc_agent_mode') === 'react' ? 'react' : 'hybrid';
+    } catch {
+      return 'hybrid';
+    }
+  });
   const [showTokenUsage, setShowTokenUsage] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('afc_show_tokens') !== '0';
@@ -182,8 +197,42 @@ export function App() {
     }
   }, [isAuthenticated, activeTab, fetchData]);
 
+  useEffect(() => {
+    fetch('/api/auth/me')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.authenticated) {
+          setAuthUser({
+            name: data.name || 'User',
+            email: data.email,
+            org_name: data.org_name || 'Organization',
+            mode: data.mode || 'jwt',
+          });
+          setIsAuthenticated(true);
+        }
+      })
+      .catch(() => null);
+  }, []);
+
   const handleEnterDemo = async () => {
-    await fetch('/api/auth/demo', { method: 'POST' }).catch(() => null);
+    const res = await fetch('/api/auth/demo', { method: 'POST' }).catch(() => null);
+    const data = res && res.ok ? await res.json().catch(() => null) : null;
+    setAuthUser({
+      name: data?.name || 'Demo User',
+      email: data?.email || 'demo@radhamadhav.com',
+      org_name: data?.org_name || 'Radha Madhav Enterprises',
+      mode: 'demo',
+    });
+    try {
+      window.sessionStorage.setItem('afc_demo_auth', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setIsAuthenticated(true);
+  };
+
+  const handleAuthSuccess = (info: AuthUserInfo) => {
+    setAuthUser(info);
     try {
       window.sessionStorage.setItem('afc_demo_auth', '1');
     } catch {
@@ -289,6 +338,8 @@ export function App() {
           task: taskText,
           filename: targetFile,
           context: priorContext,
+          model_name: selectedModel || undefined,
+          agent_mode: agentMode,
           approval_threshold: threshold,
           auto_approve: autoApprove,
         }),
@@ -421,7 +472,7 @@ export function App() {
   };
 
   if (!isAuthenticated) {
-    return <LoginView onEnterDemo={handleEnterDemo} />;
+    return <LoginView onEnterDemo={handleEnterDemo} onAuthSuccess={handleAuthSuccess} />;
   }
 
   return (
@@ -431,6 +482,8 @@ export function App() {
         onTabChange={setActiveTab}
         onSelectErpSection={setErpSection}
         runCount={runs.length}
+        userName={authUser?.name}
+        workspaceName={authUser?.org_name}
         onOpenAuth={() => setAuthModalOpen(true)}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onSignOut={handleSignOut}
@@ -574,7 +627,8 @@ export function App() {
             invoices={invoices}
             threshold={threshold}
             autoApprove={autoApprove}
-            modelName={health?.model_name}
+            modelName={selectedModel || health?.model_name}
+            agentMode={agentMode}
             showTokenUsage={showTokenUsage}
             onRefreshData={fetchData}
             onShowToast={showToast}
@@ -598,6 +652,8 @@ export function App() {
             activeSection={erpSection}
             onSectionChange={setErpSection}
             onPayNow={handleOpenPayment}
+            onRefreshData={fetchData}
+            onShowToast={showToast}
           />
         )}
       </main>
@@ -609,6 +665,24 @@ export function App() {
         isRunning={isRunning}
         resetting={resetting}
         showTokenUsage={showTokenUsage}
+        selectedModel={selectedModel}
+        agentMode={agentMode}
+        onChangeModel={(m) => {
+          setSelectedModel(m);
+          try {
+            window.localStorage.setItem('afc_model', m);
+          } catch {
+            // ignore
+          }
+        }}
+        onChangeAgentMode={(mode) => {
+          setAgentMode(mode);
+          try {
+            window.localStorage.setItem('afc_agent_mode', mode);
+          } catch {
+            // ignore
+          }
+        }}
         onToggleTokenUsage={toggleTokenUsage}
         onClose={() => setSettingsModalOpen(false)}
         onRequestReset={() => setResetModalOpen(true)}
