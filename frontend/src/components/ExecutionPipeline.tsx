@@ -13,39 +13,29 @@ export type StageState = 'pending' | 'processing' | 'completed' | 'failed' | 're
 
 interface StageDef {
   id: string;
-  number: number;
   label: string;
-  description: string;
   tools: string[];
 }
 
 const STAGES: StageDef[] = [
   {
     id: 'ingest',
-    number: 1,
     label: 'Ingest & Extract',
-    description: 'Parse PDF fields & validate',
     tools: ['search_invoices', 'read_invoice'],
   },
   {
     id: 'validate',
-    number: 2,
-    label: 'Vendor & Duplicate Check',
-    description: 'Verify vendor, PO & duplicates',
+    label: 'Vendor & PO Check',
     tools: ['check_duplicate', 'query_database'],
   },
   {
     id: 'approval',
-    number: 3,
-    label: 'Policy & Approval Gate',
-    description: 'Threshold & human sign-off',
+    label: 'Approval Gate',
     tools: ['request_user_approval'],
   },
   {
     id: 'ledger',
-    number: 4,
-    label: 'Post & Verify Ledger',
-    description: 'Commit & audit ERP entry',
+    label: 'Post to Ledger',
     tools: ['insert_ledger_entry', 'verify_ledger_entry'],
   },
 ];
@@ -294,14 +284,18 @@ export function ExecutionPipeline({
               )}
 
               <div
-                className={`relative z-10 flex h-full flex-col justify-between rounded-lg border transition ${
-                  wideLayout ? 'min-h-[168px] p-4' : 'p-3'
+                className={`relative z-10 flex h-full flex-col justify-between gap-2.5 rounded-lg border transition ${
+                  wideLayout ? 'min-h-[104px] p-4' : 'min-h-[88px] p-3.5'
                 } ${style.card}`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <span className="font-mono text-[11px] font-semibold text-[#64748B]">
-                    0{stage.number}
-                  </span>
+                  <p
+                    className={`text-xs font-semibold leading-snug ${
+                      st === 'pending' ? 'text-[#475569]' : 'text-[#172033]'
+                    }`}
+                  >
+                    {stage.label}
+                  </p>
                   {st === 'completed' && (
                     <CheckCircle2 className={`h-4 w-4 shrink-0 ${style.iconColor}`} />
                   )}
@@ -319,20 +313,22 @@ export function ExecutionPipeline({
                   )}
                 </div>
 
-                <div className="mt-2">
-                  <p className="text-xs font-semibold text-[#172033]">{stage.label}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[#64748B]">
-                    {fact || stage.description}
-                  </p>
-                </div>
-
-                <div className="mt-2.5">
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${style.badge}`}
-                  >
-                    {style.label}
-                  </span>
-                </div>
+                {(fact || st !== 'pending') && (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    {fact ? (
+                      <p className="truncate text-[11px] leading-snug text-[#64748B]">{fact}</p>
+                    ) : (
+                      <span />
+                    )}
+                    {st !== 'pending' && (
+                      <span
+                        className={`inline-block shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${style.badge}`}
+                      >
+                        {style.label}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           );
