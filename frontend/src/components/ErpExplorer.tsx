@@ -31,6 +31,10 @@ export function ErpExplorer({
   const [vendorTaxId, setVendorTaxId] = useState('');
   const [vendorEmail, setVendorEmail] = useState('');
   const [vendorTerms, setVendorTerms] = useState('NET30');
+  const [vendorBankName, setVendorBankName] = useState('');
+  const [vendorBankAccount, setVendorBankAccount] = useState('');
+  const [vendorIfsc, setVendorIfsc] = useState('');
+  const [vendorUpiId, setVendorUpiId] = useState('');
   const [savingVendor, setSavingVendor] = useState(false);
 
   const [showAddPo, setShowAddPo] = useState(false);
@@ -52,6 +56,10 @@ export function ErpExplorer({
           tax_id: vendorTaxId || null,
           email: vendorEmail || null,
           payment_terms: vendorTerms,
+          bank_name: vendorBankName || null,
+          bank_account: vendorBankAccount || null,
+          ifsc_or_routing: vendorIfsc || null,
+          upi_id: vendorUpiId || null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -62,6 +70,10 @@ export function ErpExplorer({
       setVendorName('');
       setVendorTaxId('');
       setVendorEmail('');
+      setVendorBankName('');
+      setVendorBankAccount('');
+      setVendorIfsc('');
+      setVendorUpiId('');
       setShowAddVendor(false);
       await onRefreshData();
       onShowToast('success', `Vendor '${data.vendor?.name}' added to workspace.`);
@@ -302,6 +314,34 @@ export function ErpExplorer({
                     <option value="NET45">NET45</option>
                     <option value="NET60">NET60</option>
                   </select>
+                  <input
+                    type="text"
+                    value={vendorBankName}
+                    onChange={(e) => setVendorBankName(e.target.value)}
+                    placeholder="Bank Name (optional)"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={vendorBankAccount}
+                    onChange={(e) => setVendorBankAccount(e.target.value)}
+                    placeholder="Account No. (optional)"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={vendorIfsc}
+                    onChange={(e) => setVendorIfsc(e.target.value)}
+                    placeholder="IFSC / Routing (optional)"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={vendorUpiId}
+                    onChange={(e) => setVendorUpiId(e.target.value)}
+                    placeholder="UPI ID (e.g. name@okaxis)"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#111827] focus:outline-none"
+                  />
                   <button
                     type="submit"
                     disabled={savingVendor}
@@ -420,8 +460,13 @@ export function ErpExplorer({
                                       onPayNow({
                                         ledgerId: Number(row.id),
                                         invoiceNumber: String(row.invoice_number || ''),
+                                        vendorName: row.vendor_name ? String(row.vendor_name) : undefined,
                                         amount: Number(row.amount || 0),
                                         currency: String(row.currency || 'USD'),
+                                        bankName: row.vendor_bank_name ? String(row.vendor_bank_name) : undefined,
+                                        bankAccount: row.vendor_bank_account ? String(row.vendor_bank_account) : undefined,
+                                        ifsc: row.vendor_ifsc ? String(row.vendor_ifsc) : undefined,
+                                        upiId: row.vendor_upi_id ? String(row.vendor_upi_id) : undefined,
                                       })
                                     }
                                     className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"

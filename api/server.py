@@ -81,6 +81,10 @@ class CreateVendorRequest(BaseModel):
     email: Optional[str] = None
     payment_terms: str = "NET30"
     status: str = "active"
+    bank_name: Optional[str] = None
+    bank_account: Optional[str] = None
+    ifsc_or_routing: Optional[str] = None
+    upi_id: Optional[str] = None
 
 
 class VendorStatusRequest(BaseModel):
@@ -793,13 +797,101 @@ def list_runs(request: Request) -> Dict[str, Any]:
     return {"runs": _query_table("process_runs", org_id=org_id)}
 
 
+_VENDOR_BANK_BACKFILL = {
+    "Acme Corp": ("Chase Business Banking", "4091827364", "021000021", "acmecorp@okicici"),
+    "Globex International": ("Citibank N.A.", "8812039485", "021000089", "globex@okhdfcbank"),
+    "Initech Solutions": ("Bank of America", "5520193847", "026009593", "initech@okaxis"),
+    "Umbrella Industries": ("Wells Fargo", "7749201834", "121000248", None),
+    "Wayne Enterprises": ("JPMorgan Chase", "9910293847", "021000021", "wayne@okicici"),
+    "Tata Consultancy Services Ltd.": ("State Bank of India", "30918273645", "SBIN0000300", "tcs@okaxis"),
+    "Mahindra Logistics Ltd.": ("Kotak Mahindra Bank", "61928374650", "KKBK0000958", "mahindra@kotak"),
+    "Raymond Limited": ("HDFC Bank", "502000192837", "HDFC0000060", "raymond@okhdfcbank"),
+    "Blue Dart Express Ltd.": ("ICICI Bank", "000405019283", "ICIC0000004", None),
+    "Bharti Airtel Ltd.": ("Axis Bank", "91802001928374", "UTIB0000007", "airtel@okaxis"),
+    "Lenovo India Pvt. Ltd.": ("Standard Chartered", "52205192837", "SCBL0036001", "lenovo@okicici"),
+    "Atlassian Pty Ltd.": ("Silicon Valley Commercial Bank", "4410293847", "121140399", "atlassian@okicici"),
+    "Datadog Inc.": ("JPMorgan Chase", "3109283746", "021000021", "datadog@okhdfcbank"),
+    "Slack Technologies LLC": ("Wells Fargo", "6610293847", "121000248", "slack@okaxis"),
+    "Zoom Video Communications": ("Citibank N.A.", "7710293847", "021000089", "zoom@okicici"),
+    "Zoho Corporation": ("ICICI Bank", "000905019284", "ICIC0000009", "zoho@okicici"),
+    "HCL Technologies Ltd.": ("HDFC Bank", "502000293847", "HDFC0000003", "hcl@okhdfcbank"),
+    "Hyundai Motor India Ltd.": ("State Bank of India", "33918273645", "SBIN0000800", "hyundai@okaxis"),
+    "Amazon Web Services": ("Bank of America", "8810293847", "026009593", "aws@okicici"),
+    "Dell Technologies": ("Citibank India", "5192837465", "CITI0000002", "dell@okhdfcbank"),
+    "Infosys Limited": ("ICICI Bank", "000205019285", "ICIC0000002", "infosys@okicici"),
+    "Wipro Limited": ("HDFC Bank", "502000394857", "HDFC0000009", "wipro@okhdfcbank"),
+    "Snowflake Inc.": ("JPMorgan Chase", "2210293847", "021000021", "snowflake@okaxis"),
+    "Cloudflare Inc.": ("Silicon Valley Commercial Bank", "5510293847", "121140399", "cloudflare@okicici"),
+    "Zamp AI Inc.": ("Silicon Valley Commercial Bank", "3301948271", "121140399", "zamp@okicici"),
+    "Gopi Gifts": ("UNION BANK OF INDIA", "710702120004772", "UBIN0571075", "sunculpshukla@okaxis"),
+}
+
+
+def _ensure_vendor_bank_columns() -> None:
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(vendors)").fetchall()}
+        for col in ("bank_name", "bank_account", "ifsc_or_routing", "upi_id"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE vendors ADD COLUMN {col} TEXT")
+
+        for vname, (bname, acct, ifsc, upi) in _VENDOR_BANK_BACKFILL.items():
+            conn.execute(
+                """UPDATE vendors
+                   SET bank_name = COALESCE(bank_name, ?),
+                       bank_account = COALESCE(bank_account, ?),
+                       ifsc_or_routing = COALESCE(ifsc_or_routing, ?),
+                       upi_id = COALESCE(upi_id, ?)
+                   WHERE org_id = 1 AND name = ?""",
+                (bname, acct, ifsc, upi, vname),
+            )
+
+        # Ensure Gopi Gifts + PO-2026-GG01 exist in Demo org_id=1
+        gg = conn.execute(
+            "SELECT id FROM vendors WHERE org_id = 1 AND name = 'Gopi Gifts'"
+        ).fetchone()
+        if not gg:
+            gg_id = conn.execute(
+                """INSERT INTO vendors
+                   (org_id, name, tax_id, email, payment_terms, status, bank_name, bank_account, ifsc_or_routing, upi_id)
+                   VALUES (1, 'Gopi Gifts', 'TAX-GG-06NITKK', 'sunculp@gopigifts.in', 'NET30', 'active',
+                           'UNION BANK OF INDIA', '710702120004772', 'UBIN0571075', 'sunculpshukla@okaxis')"""
+            ).lastrowid
+        else:
+            gg_id = gg[0]
+        conn.execute(
+            """INSERT OR IGNORE INTO purchase_orders (org_id, po_number, vendor_id, description, approved_amount, status)
+               VALUES (1, 'PO-2026-GG01', ?, 'Gopi Gifts Corporate Merchandise (NIT Kurukshetra)', 500.00, 'open')""",
+            (gg_id,),
+        )
+        conn.execute(
+            "UPDATE purchase_orders SET vendor_id = ? WHERE org_id = 1 AND po_number = 'PO-2026-GG01'",
+            (gg_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 @app.get("/api/erp/state")
 def get_erp_state(request: Request) -> Dict[str, Any]:
+    _ensure_vendor_bank_columns()
     org_id = _get_auth_context(request)["org_id"]
+    vendors = _query_table("vendors", "id ASC", org_id=org_id)
+    vendor_by_id = {v["id"]: v for v in vendors}
+    ledger = _query_table("ledger", "id DESC", org_id=org_id)
+    for entry in ledger:
+        v = vendor_by_id.get(entry.get("vendor_id"))
+        if v:
+            entry["vendor_name"] = entry.get("vendor_name") or v.get("name")
+            entry["vendor_bank_name"] = v.get("bank_name")
+            entry["vendor_bank_account"] = v.get("bank_account")
+            entry["vendor_ifsc"] = v.get("ifsc_or_routing")
+            entry["vendor_upi_id"] = v.get("upi_id")
     return {
-        "vendors": _query_table("vendors", "id ASC", org_id=org_id),
+        "vendors": vendors,
         "purchase_orders": _query_table("purchase_orders", "id ASC", org_id=org_id),
-        "ledger": _query_table("ledger", "id DESC", org_id=org_id),
+        "ledger": ledger,
         "processed_invoices": _query_table("processed_invoices", "id DESC", org_id=org_id),
         "approval_events": _query_table("approval_events", "id DESC", org_id=org_id),
     }
@@ -807,6 +899,7 @@ def get_erp_state(request: Request) -> Dict[str, Any]:
 
 @app.post("/api/erp/vendors")
 def create_vendor(req: CreateVendorRequest, request: Request) -> Dict[str, Any]:
+    _ensure_vendor_bank_columns()
     org_id = _get_auth_context(request)["org_id"]
     name = req.name.strip()
     if not name:
@@ -816,14 +909,30 @@ def create_vendor(req: CreateVendorRequest, request: Request) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="Invalid vendor status.")
     tax_id = req.tax_id.strip() if req.tax_id and req.tax_id.strip() else None
     email = req.email.strip() if req.email and req.email.strip() else None
+    bank_name = req.bank_name.strip() if req.bank_name and req.bank_name.strip() else None
+    bank_account = req.bank_account.strip() if req.bank_account and req.bank_account.strip() else None
+    ifsc_or_routing = req.ifsc_or_routing.strip() if req.ifsc_or_routing and req.ifsc_or_routing.strip() else None
+    upi_id = req.upi_id.strip() if req.upi_id and req.upi_id.strip() else None
 
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         cur = conn.execute(
-            """INSERT INTO vendors (org_id, name, tax_id, email, payment_terms, status)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (org_id, name, tax_id, email, req.payment_terms.strip() or "NET30", status),
+            """INSERT INTO vendors
+               (org_id, name, tax_id, email, payment_terms, status, bank_name, bank_account, ifsc_or_routing, upi_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                org_id,
+                name,
+                tax_id,
+                email,
+                req.payment_terms.strip() or "NET30",
+                status,
+                bank_name,
+                bank_account,
+                ifsc_or_routing,
+                upi_id,
+            ),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM vendors WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -1492,9 +1601,16 @@ def approve_all_batch_items(batch_id: str, request: Request) -> Dict[str, Any]:
         return _serialize_batch(batch)
 
 
+class PayLedgerRequest(BaseModel):
+    payment_ref: Optional[str] = None
+    method: Optional[str] = None
+
+
 @app.post("/api/ledger/{ledger_id}/pay")
-def pay_ledger_entry(ledger_id: int, request: Request) -> Dict[str, Any]:
-    """Simulate a B2B payout for an approved/pending ledger entry and mark it paid."""
+def pay_ledger_entry(
+    ledger_id: int, request: Request, req: Optional[PayLedgerRequest] = None
+) -> Dict[str, Any]:
+    """Settle an approved/pending ledger entry atomically and mark it paid."""
     org_id = _get_auth_context(request)["org_id"]
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -1511,15 +1627,21 @@ def pay_ledger_entry(ledger_id: int, request: Request) -> Dict[str, Any]:
         if current_status == "rejected":
             raise HTTPException(status_code=400, detail="Rejected ledger entries cannot be paid")
 
-        payment_ref = f"PAY-2026-{uuid.uuid4().hex[:6].upper()}"
+        custom_ref = req.payment_ref.strip() if req and req.payment_ref and req.payment_ref.strip() else None
+        method = (req.method or "bank").strip().lower() if req and req.method else "bank"
+        payment_ref = custom_ref or f"PAY-2026-{uuid.uuid4().hex[:6].upper()}"
         existing_notes = (row["notes"] or "").strip()
-        payment_note = f"Simulated ACH/Wire Disbursement · Ref: {payment_ref}"
+        label = "UPI Settlement" if method == "upi" else "Simulated ACH/Wire Disbursement"
+        payment_note = f"{label} · Ref: {payment_ref}"
         updated_notes = f"{existing_notes} | {payment_note}" if existing_notes else payment_note
 
-        conn.execute(
-            "UPDATE ledger SET status = 'paid', notes = ? WHERE id = ?",
-            (updated_notes, ledger_id),
+        cur = conn.execute(
+            "UPDATE ledger SET status = 'paid', notes = ? WHERE id = ? AND org_id = ? AND LOWER(status) != 'paid'",
+            (updated_notes, ledger_id, org_id),
         )
+        if cur.rowcount == 0:
+            conn.rollback()
+            raise HTTPException(status_code=409, detail="Ledger entry is already paid")
         conn.commit()
         return {
             "ok": True,

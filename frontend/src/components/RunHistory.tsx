@@ -381,6 +381,10 @@ export function RunHistory({
                                   vendorName: r.vendor_name || undefined,
                                   amount: Number(matchingLedger.amount ?? r.amount ?? 0),
                                   currency: String(matchingLedger.currency || 'USD'),
+                                  bankName: matchingLedger.vendor_bank_name ? String(matchingLedger.vendor_bank_name) : undefined,
+                                  bankAccount: matchingLedger.vendor_bank_account ? String(matchingLedger.vendor_bank_account) : undefined,
+                                  ifsc: matchingLedger.vendor_ifsc ? String(matchingLedger.vendor_ifsc) : undefined,
+                                  upiId: matchingLedger.vendor_upi_id ? String(matchingLedger.vendor_upi_id) : undefined,
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1F2937]"
@@ -624,6 +628,10 @@ export function RunHistory({
                           vendorName: selectedRun.vendor_name || undefined,
                           amount: Number(matchingLedger.amount ?? selectedRun.amount ?? 0),
                           currency: String(matchingLedger.currency || 'USD'),
+                          bankName: matchingLedger.vendor_bank_name ? String(matchingLedger.vendor_bank_name) : undefined,
+                          bankAccount: matchingLedger.vendor_bank_account ? String(matchingLedger.vendor_bank_account) : undefined,
+                          ifsc: matchingLedger.vendor_ifsc ? String(matchingLedger.vendor_ifsc) : undefined,
+                          upiId: matchingLedger.vendor_upi_id ? String(matchingLedger.vendor_upi_id) : undefined,
                         };
                         setSelectedRun(null);
                         onPayNow(target);

@@ -168,18 +168,21 @@ def _parse_text_invoice(
             extracted[key] = val
 
     amount_match = re.search(
-        r"\b(?:total\s*(?:due|amount)|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:USD\s*)?\$\s*([\d,]+(?:\.\d{2})?)",
+        r"\b(?:total\s*(?:due|amount)|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:(?:USD|INR|Rs\.?)\s*)?[\$\u20B9]\s*([\d,]+(?:\.\d{2})?)",
         text,
         flags=re.IGNORECASE,
     )
     if not amount_match:
         amount_match = re.search(
-            r"(?:^|\n)\s*(?:total\s*(?:due|amount)?|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:USD\s*)?\$?\s*([\d,]+(?:\.\d{2})?)",
+            r"(?:^|\n)\s*(?:total\s*(?:due|amount)?|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:(?:USD|INR|Rs\.?)\s*)?[\$\u20B9]?\s*([\d,]+(?:\.\d{2})?)",
             text,
             flags=re.IGNORECASE,
         )
     if amount_match:
         extracted["total_amount"] = float(amount_match.group(1).replace(",", ""))
+    if not extracted.get("currency"):
+        if re.search(r"(\u20B9|\bINR\b|\bRs\.?\s*\d)", text, flags=re.IGNORECASE):
+            extracted["currency"] = "INR"
 
     def _looks_invalid(val: Any) -> bool:
         if not val or not isinstance(val, str):

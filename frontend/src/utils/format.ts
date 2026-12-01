@@ -83,6 +83,13 @@ export interface SampleInvoicePreset {
 
 export const SAMPLE_INVOICES: SampleInvoicePreset[] = [
   {
+    file: 'gopi_gifts_INV-2026-0001.pdf',
+    vendor: 'Gopi Gifts',
+    scenario: '₹1 UPI Demo',
+    description: 'Gopi Gifts · PO-2026-GG01',
+    amount: '₹1.00',
+  },
+  {
     file: 'zamp_ZMP-2026-1094.pdf',
     vendor: 'Zamp AI',
     scenario: 'Zamp AI',

@@ -478,16 +478,35 @@ export function App() {
   const handleOpenPayment = (target: PaymentTarget) => {
     setPaymentError(null);
     setPaymentSuccess(null);
-    setPaymentTarget(target);
+    const ledgerRow = erpState?.ledger?.find((l) => Number(l.id) === target.ledgerId);
+    const vendorNameNorm = (target.vendorName || String(ledgerRow?.vendor_name || '')).trim().toLowerCase();
+    const vendorRow = erpState?.vendors?.find(
+      (v) =>
+        (ledgerRow?.vendor_id && Number(v.id) === Number(ledgerRow.vendor_id)) ||
+        (vendorNameNorm && String(v.name || '').trim().toLowerCase() === vendorNameNorm)
+    );
+    setPaymentTarget({
+      ...target,
+      vendorName: target.vendorName || (vendorRow?.name ? String(vendorRow.name) : undefined),
+      bankName: target.bankName || (vendorRow?.bank_name ? String(vendorRow.bank_name) : undefined),
+      bankAccount: target.bankAccount || (vendorRow?.bank_account ? String(vendorRow.bank_account) : undefined),
+      ifsc: target.ifsc || (vendorRow?.ifsc_or_routing ? String(vendorRow.ifsc_or_routing) : undefined),
+      upiId: target.upiId || (vendorRow?.upi_id ? String(vendorRow.upi_id) : undefined),
+    });
   };
 
-  const handleConfirmPayment = async () => {
+  const handleConfirmPayment = async (opts?: { paymentRef?: string; method?: 'upi' | 'bank' }) => {
     if (!paymentTarget) return;
     setPaying(true);
     setPaymentError(null);
     try {
       const res = await fetch(`/api/ledger/${paymentTarget.ledgerId}/pay`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payment_ref: opts?.paymentRef || null,
+          method: opts?.method || 'bank',
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

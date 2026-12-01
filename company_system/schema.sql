@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS vendors (
     email TEXT,
     payment_terms TEXT DEFAULT 'NET30',
     status TEXT DEFAULT 'active' CHECK(status IN ('active', 'suspended', 'blacklisted')),
+    bank_name TEXT,
+    bank_account TEXT,
+    ifsc_or_routing TEXT,
+    upi_id TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(org_id, tax_id)
 );

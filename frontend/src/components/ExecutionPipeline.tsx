@@ -55,7 +55,8 @@ function getStageFact(stageId: string, steps: RunStep[], runResult: RunCompleted
     if (!read.result?.success) return 'Needs review / malformed';
     const invNo = read.result?.invoice_number;
     const amt = read.result?.total_amount;
-    if (invNo && amt != null) return `${String(invNo)} · ${formatCurrency(Number(amt))}`;
+    const cur = String(read.result?.currency || 'USD');
+    if (invNo && amt != null) return `${String(invNo)} · ${formatCurrency(Number(amt), cur)}`;
     return invNo ? String(invNo) : null;
   }
   if (stageId === 'validate') {
