@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeftRight,
   BookOpen,
   Building2,
@@ -97,11 +98,9 @@ export function AppHeader({
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:items-center sm:px-6">
         {/* Left: Brand */}
         <div className="flex items-center gap-3 sm:justify-self-start">
-          <img
-            src="/zamp-logo.jpg"
-            alt="Zamp"
-            className="h-9 w-auto rounded-lg object-cover shadow-xs"
-          />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#111827] text-white shadow-xs">
+            <Activity className="h-5 w-5" />
+          </div>
           <div>
             <h1 className="text-sm font-semibold tracking-tight text-[#172033] sm:text-base">
               Autonomous Finance Clerk
