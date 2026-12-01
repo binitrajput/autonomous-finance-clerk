@@ -1,10 +1,10 @@
 """Database tool for querying company database."""
 
 from contextvars import ContextVar
-import sqlite3
 import re
 from typing import Dict, Any, List
 import config
+from company_system.db_adapter import get_connection
 
 CURRENT_ORG_ID: ContextVar[int] = ContextVar("current_org_id", default=1)
 
@@ -20,10 +20,8 @@ def set_current_org_id(org_id: int):
 
 
 def get_db_connection():
-    """Get a connection to the SQLite database with row factory."""
-    conn = sqlite3.connect(config.DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    """Get a connection to the database (PostgreSQL if DATABASE_URL is set, else SQLite)."""
+    return get_connection(config.DB_PATH)
 
 
 def query_database(query: str, params: List[Any] = None) -> Dict[str, Any]:

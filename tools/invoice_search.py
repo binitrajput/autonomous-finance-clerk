@@ -6,6 +6,7 @@ import re
 from typing import Dict, Any, List
 import config
 from tools.database import get_current_org_id
+from tools.supabase_storage import sync_org_invoices_to_local
 
 
 def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
@@ -20,6 +21,8 @@ def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
     """
     base_dir = os.path.abspath(config.INVOICE_DIR)
     org_id = get_current_org_id()
+    if org_id > 1:
+        sync_org_invoices_to_local(org_id)
     invoice_dir = base_dir if org_id == 1 else os.path.join(base_dir, f"org_{org_id}")
     if not os.path.exists(invoice_dir):
         return {"success": False, "error": f"Invoice directory not found: {invoice_dir}", "files": []}

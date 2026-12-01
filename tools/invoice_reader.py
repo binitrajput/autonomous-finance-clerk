@@ -8,6 +8,7 @@ import re
 from typing import Dict, Any, List, Optional
 import config
 from tools.database import get_current_org_id
+from tools.supabase_storage import ensure_local_org_invoice
 
 try:
     import litellm
@@ -356,6 +357,8 @@ def read_invoice(file_path: str) -> Dict[str, Any]:
     """
     base_root = Path(config.INVOICE_DIR).resolve()
     org_id = get_current_org_id()
+    if org_id > 1 and not Path(file_path).is_absolute():
+        ensure_local_org_invoice(org_id, os.path.basename(file_path))
     invoice_root = base_root if org_id == 1 else (base_root / f"org_{org_id}").resolve()
     requested_path = Path(file_path)
     try:

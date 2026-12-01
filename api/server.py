@@ -27,7 +27,19 @@ from api.auth import (
     verify_google_id_token,
     verify_password,
 )
+from company_system.db_adapter import (
+    IntegrityError as DBIntegrityError,
+    OperationalError as DBOperationalError,
+    get_connection,
+    is_postgres,
+)
 from company_system.setup_db import initialize_database, reset_database
+from tools.supabase_storage import (
+    ensure_local_org_invoice,
+    is_storage_enabled,
+    list_org_invoices,
+    upload_org_invoice,
+)
 from tools.approval import request_user_approval, set_approval_callback
 from tools.database import set_current_org_id
 from tools.ledger import insert_ledger_entry
@@ -174,7 +186,7 @@ def _issue_auth_cookie(response: FastAPIResponse, claims: Dict[str, Any]) -> str
 
 
 def _query_table(table_name: str, order_by: str = "id DESC", org_id: int = 1) -> List[Dict[str, Any]]:
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
@@ -218,12 +230,12 @@ def health() -> Dict[str, Any]:
 
 
 def _ensure_avatar_column() -> None:
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
-        conn.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
-        conn.commit()
-    except sqlite3.OperationalError:
-        pass
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "avatar_url" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
+            conn.commit()
     finally:
         conn.close()
 
@@ -232,7 +244,7 @@ def _get_user_avatar(user_id: Optional[int], mode: str = "jwt") -> Optional[str]
     if not user_id:
         return "/profile-avatar.png" if mode == "demo" else None
     _ensure_avatar_column()
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         row = conn.execute("SELECT avatar_url FROM users WHERE id = ?", (user_id,)).fetchone()
         if row and row[0]:
@@ -261,7 +273,7 @@ def update_avatar(req: UpdateAvatarRequest, request: Request) -> Dict[str, Any]:
     if avatar is None and ctx.get("mode") == "google" and ctx.get("picture"):
         avatar = str(ctx["picture"])
     _ensure_avatar_column()
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         conn.execute("UPDATE users SET avatar_url = ? WHERE id = ?", (avatar, ctx["user_id"]))
         conn.commit()
@@ -289,7 +301,7 @@ def update_organization(
     if len(org_name) > 100:
         raise HTTPException(status_code=400, detail="Organization name must be 100 characters or fewer.")
 
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         conn.execute("UPDATE organizations SET name = ? WHERE id = ?", (org_name, int(ctx["org_id"])))
         conn.commit()
@@ -326,7 +338,7 @@ def signup(req: SignupRequest, response: FastAPIResponse) -> Dict[str, Any]:
     slug = f"{base_slug}-{uuid.uuid4().hex[:6]}"
     pw_hash = hash_password(req.password)
 
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
@@ -363,7 +375,7 @@ def signup(req: SignupRequest, response: FastAPIResponse) -> Dict[str, Any]:
 def login(req: LoginRequest, response: FastAPIResponse) -> Dict[str, Any]:
     _ensure_avatar_column()
     email = req.email.strip().lower()
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
@@ -407,7 +419,7 @@ def login_google(req: GoogleAuthRequest, response: FastAPIResponse) -> Dict[str,
     name = str(info.get("name") or email.split("@")[0]).strip()
     google_picture = str(info.get("picture") or "").strip() or None
 
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
@@ -504,6 +516,20 @@ IMAGE_MEDIA_TYPES = {
 @app.get("/api/invoices")
 def list_invoices(request: Request) -> Dict[str, Any]:
     org_id = _get_auth_context(request)["org_id"]
+    if int(org_id) > 1 and is_storage_enabled():
+        remote_items = list_org_invoices(org_id)
+        seen = {i["filename"]: i for i in remote_items}
+        org_dir = _org_invoice_dir(org_id)
+        if org_dir.is_dir():
+            for entry in sorted(org_dir.iterdir()):
+                if entry.is_file() and entry.suffix.lower() in ALLOWED_EXTENSIONS and entry.name not in seen:
+                    seen[entry.name] = {
+                        "filename": entry.name,
+                        "type": entry.suffix.lower().lstrip("."),
+                        "size_bytes": entry.stat().st_size,
+                    }
+        return {"invoices": sorted(seen.values(), key=lambda x: x["filename"])}
+
     org_dir = _org_invoice_dir(org_id)
     org_dir.mkdir(parents=True, exist_ok=True)
     items = []
@@ -521,6 +547,8 @@ def list_invoices(request: Request) -> Dict[str, Any]:
 def get_invoice_file(filename: str, request: Request):
     org_id = _get_auth_context(request)["org_id"]
     path = _safe_invoice_path(filename, org_id)
+    if not path.is_file() and int(org_id) > 1:
+        ensure_local_org_invoice(org_id, path.name)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Invoice file not found")
     suffix = path.suffix.lower()
@@ -541,6 +569,8 @@ def get_invoice_file(filename: str, request: Request):
 def get_invoice_thumbnail(filename: str, request: Request):
     org_id = _get_auth_context(request)["org_id"]
     path = _safe_invoice_path(filename, org_id)
+    if not path.is_file() and int(org_id) > 1:
+        ensure_local_org_invoice(org_id, path.name)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Invoice file not found")
     suffix = path.suffix.lower()
@@ -582,11 +612,9 @@ async def upload_invoice(request: Request, file: UploadFile = File(...)) -> Dict
             status_code=400,
             detail="Only .pdf, .png, .jpg, .jpeg, .webp, and .json invoices are supported",
         )
-    org_dir = _org_invoice_dir(org_id)
-    org_dir.mkdir(parents=True, exist_ok=True)
-    dest = _safe_invoice_path(safe_name, org_id)
     content = await file.read()
-    dest.write_bytes(content)
+    _safe_invoice_path(safe_name, org_id)
+    upload_org_invoice(org_id, safe_name, content)
     return {"filename": safe_name, "size_bytes": len(content)}
 
 
@@ -598,8 +626,6 @@ async def upload_invoices_batch(
     if not files:
         raise HTTPException(status_code=400, detail="No files provided")
     uploaded: List[Dict[str, Any]] = []
-    org_dir = _org_invoice_dir(org_id)
-    org_dir.mkdir(parents=True, exist_ok=True)
     for file in files:
         if not file.filename:
             continue
@@ -609,9 +635,9 @@ async def upload_invoices_batch(
                 status_code=400,
                 detail=f"Unsupported file '{safe_name}'. Only .pdf, .png, .jpg, .jpeg, .webp, and .json are supported.",
             )
-        dest = _safe_invoice_path(safe_name, org_id)
+        _safe_invoice_path(safe_name, org_id)
         content = await file.read()
-        dest.write_bytes(content)
+        upload_org_invoice(org_id, safe_name, content)
         uploaded.append({"filename": safe_name, "size_bytes": len(content)})
     return {"uploaded": uploaded, "filenames": [u["filename"] for u in uploaded]}
 
@@ -828,7 +854,7 @@ _VENDOR_BANK_BACKFILL = {
 
 
 def _ensure_vendor_bank_columns() -> None:
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(vendors)").fetchall()}
         for col in ("bank_name", "bank_account", "ifsc_or_routing", "upi_id"):
@@ -914,7 +940,7 @@ def create_vendor(req: CreateVendorRequest, request: Request) -> Dict[str, Any]:
     ifsc_or_routing = req.ifsc_or_routing.strip() if req.ifsc_or_routing and req.ifsc_or_routing.strip() else None
     upi_id = req.upi_id.strip() if req.upi_id and req.upi_id.strip() else None
 
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         cur = conn.execute(
@@ -937,7 +963,7 @@ def create_vendor(req: CreateVendorRequest, request: Request) -> Dict[str, Any]:
         conn.commit()
         row = conn.execute("SELECT * FROM vendors WHERE id = ?", (cur.lastrowid,)).fetchone()
         return {"vendor": dict(row)}
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(status_code=409, detail="A vendor with that Tax ID already exists in this organization.")
     finally:
         conn.close()
@@ -949,7 +975,7 @@ def update_vendor_status(vendor_id: int, req: VendorStatusRequest, request: Requ
     status = req.status.strip().lower()
     if status not in {"active", "suspended", "blacklisted"}:
         raise HTTPException(status_code=400, detail="Status must be active, suspended, or blacklisted.")
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         cur = conn.execute(
@@ -977,7 +1003,7 @@ def create_purchase_order(req: CreatePORequest, request: Request) -> Dict[str, A
     if po_status not in {"open", "fulfilled", "cancelled"}:
         raise HTTPException(status_code=400, detail="Invalid PO status.")
 
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         vendor = conn.execute(
@@ -994,7 +1020,7 @@ def create_purchase_order(req: CreatePORequest, request: Request) -> Dict[str, A
         conn.commit()
         row = conn.execute("SELECT * FROM purchase_orders WHERE id = ?", (cur.lastrowid,)).fetchone()
         return {"purchase_order": dict(row)}
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         raise HTTPException(status_code=409, detail=f"PO '{po_number}' already exists in this organization.")
     finally:
         conn.close()
@@ -1005,11 +1031,11 @@ def reset_erp() -> Dict[str, Any]:
     reset_database()
     with _BATCH_LOCK:
         _BATCHES.clear()
-        conn = sqlite3.connect(config.DB_PATH)
+        conn = get_connection(config.DB_PATH)
         try:
             conn.execute("DELETE FROM batch_runs")
             conn.commit()
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             pass
         finally:
             conn.close()
@@ -1096,7 +1122,7 @@ def _sync_batch_items_on_approval(
 
 
 def _ensure_duration_column() -> None:
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(process_runs)").fetchall()}
         if "duration_sec" not in cols:
@@ -1119,7 +1145,7 @@ def _record_process_run(
     duration_sec: Optional[float] = None,
 ) -> None:
     _ensure_duration_column()
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         conn.execute(
             """INSERT INTO process_runs (org_id, task, invoice_number, vendor_name, amount, status, decision, reason, report, duration_sec)
@@ -1295,7 +1321,7 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1
 
 
 def _ensure_batch_table() -> None:
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS batch_runs (
@@ -1313,11 +1339,15 @@ def _ensure_batch_table() -> None:
 
 def _save_batch_db(batch: Dict[str, Any]) -> None:
     _ensure_batch_table()
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         conn.execute(
-            """INSERT OR REPLACE INTO batch_runs (batch_id, created_at, completed, payload_json, updated_at)
-               VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+            """INSERT INTO batch_runs (batch_id, created_at, completed, payload_json, updated_at)
+               VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+               ON CONFLICT(batch_id) DO UPDATE SET
+                 completed = excluded.completed,
+                 payload_json = excluded.payload_json,
+                 updated_at = CURRENT_TIMESTAMP""",
             (
                 batch["batch_id"],
                 batch["created_at"],
@@ -1332,7 +1362,7 @@ def _save_batch_db(batch: Dict[str, Any]) -> None:
 
 def _load_batches_db() -> None:
     _ensure_batch_table()
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     try:
         rows = conn.execute(
             "SELECT batch_id, payload_json FROM batch_runs ORDER BY rowid ASC"
@@ -1612,7 +1642,7 @@ def pay_ledger_entry(
 ) -> Dict[str, Any]:
     """Settle an approved/pending ledger entry atomically and mark it paid."""
     org_id = _get_auth_context(request)["org_id"]
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = get_connection(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(

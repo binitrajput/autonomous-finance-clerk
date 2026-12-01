@@ -1,12 +1,15 @@
 """Seed the company database with realistic test data."""
 
-import sqlite3
 import os
+try:
+    from company_system.db_adapter import get_connection, sync_pg_sequences
+except ImportError:
+    from db_adapter import get_connection, sync_pg_sequences
 
 
 def seed_database(db_path: str) -> None:
     """Populate the database with sample vendors, purchase orders, and one existing ledger entry."""
-    conn = sqlite3.connect(db_path)
+    conn = get_connection(db_path)
     cursor = conn.cursor()
 
     # --- Default Demo Organization & User ---
@@ -121,6 +124,8 @@ def seed_database(db_path: str) -> None:
         (seed_invoice_number, seed_ledger_entry_id)
     )
 
+    conn.commit()
+    sync_pg_sequences(conn)
     conn.commit()
     conn.close()
     print(f"Database seeded successfully at {db_path}")

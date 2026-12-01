@@ -1,10 +1,10 @@
 """Ledger tool for writing approved invoice transactions into the accounting database."""
 
 import config
-import sqlite3
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Dict, Any, Optional
+from company_system.db_adapter import IntegrityError as DBIntegrityError
 from tools.database import get_current_org_id, get_db_connection
 from tools.approval import consume_approval
 
@@ -165,7 +165,7 @@ def insert_ledger_entry(
             "status": "pending",
             "message": f"Successfully created ledger entry #{ledger_entry_id}"
         }
-    except sqlite3.IntegrityError as e:
+    except DBIntegrityError as e:
         duplicate = None
         if conn is not None:
             conn.rollback()
