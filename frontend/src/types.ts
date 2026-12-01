@@ -66,6 +66,7 @@ export interface ProcessRunRecord {
   decision: string;
   reason: string | null;
   report: string | null;
+  duration_sec?: number | null;
   created_at: string;
 }
 

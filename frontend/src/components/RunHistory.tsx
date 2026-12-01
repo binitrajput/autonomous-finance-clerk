@@ -123,7 +123,18 @@ export function RunHistory({
     const volume = runs
       .filter((r) => r.status === 'COMPLETED' && typeof r.amount === 'number')
       .reduce((acc, r) => acc + (r.amount || 0), 0);
-    return { total, approved, held, volume };
+    const timed = runs.filter((r) => typeof r.duration_sec === 'number' && (r.duration_sec || 0) > 0);
+    const avgSec =
+      timed.length > 0
+        ? timed.reduce((acc, r) => acc + (r.duration_sec || 0), 0) / timed.length
+        : null;
+    const totalAgentSec = timed.reduce((acc, r) => acc + (r.duration_sec || 0), 0);
+    const savedMinutes = Math.max(0, Math.round(total * 5 - totalAgentSec / 60));
+    const savedLabel =
+      savedMinutes >= 60
+        ? `${(savedMinutes / 60).toFixed(1)}h`
+        : `${savedMinutes}m`;
+    return { total, approved, held, volume, avgSec, savedLabel };
   }, [runs]);
 
   const filteredRuns = useMemo(() => {
@@ -171,23 +182,34 @@ export function RunHistory({
   return (
     <div className="space-y-6">
       {/* KPI Summary */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
           <p className="text-xs font-medium text-[#64748B]">Total Runs</p>
           <p className="mt-1 text-2xl font-semibold text-[#172033]">{kpis.total}</p>
         </div>
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
-          <p className="text-xs font-medium text-[#64748B]">Approved & Posted</p>
+          <p className="text-xs font-medium text-[#64748B]">Approved &amp; Posted</p>
           <p className="mt-1 text-2xl font-semibold text-[#16A34A]">{kpis.approved}</p>
         </div>
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
           <p className="text-xs font-medium text-[#64748B]">Held / Blocked</p>
-          <p className="mt-1 text-2xl font-semibold text-[#D97706]">{kpis.held}</p>
+          <p className="mt-1 text-2xl font-semibold text-[#475569]">{kpis.held}</p>
         </div>
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
           <p className="text-xs font-medium text-[#64748B]">Approved Volume</p>
           <p className="mt-1 text-2xl font-semibold text-[#172033]">
             {formatCurrency(kpis.volume)}
+          </p>
+        </div>
+        <div className="col-span-2 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs sm:col-span-1">
+          <p className="text-xs font-medium text-[#64748B]">Congrats, You Saved!</p>
+          <p className="mt-1 text-2xl font-semibold text-[#16A34A]">
+            ~{kpis.savedLabel}
+          </p>
+          <p className="mt-0.5 text-[11px] text-[#64748B]">
+            {kpis.avgSec != null
+              ? `Avg ${kpis.avgSec.toFixed(1)}s vs ~5m manual`
+              : 'vs ~5m manual / invoice'}
           </p>
         </div>
       </div>

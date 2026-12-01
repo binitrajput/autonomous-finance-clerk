@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronRight,
   Clock,
   ExternalLink,
   Eye,
@@ -30,12 +31,15 @@ export interface BatchItem {
   po_number?: string | null;
   ledger_entry_id?: number | null;
   token_usage?: TokenUsage | null;
+  duration_sec?: number | null;
+  started_at_ts?: number | null;
 }
 
 export interface BatchRecord {
   batch_id: string;
   created_at: string;
   completed: boolean;
+  elapsed_seconds?: number | null;
   counts: {
     total: number;
     queued: number;
@@ -148,7 +152,23 @@ export function BatchQueuePanel({
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [showBatchTokens, setShowBatchTokens] = useState(false);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const [expandedBatches, setExpandedBatches] = useState<Record<string, boolean>>({});
+  const [nowSec, setNowSec] = useState<number>(() => Date.now() / 1000);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const batchCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const hasActiveProcessing = batches.some(
+    (b) => b.counts.queued > 0 || b.counts.processing > 0
+  );
+
+  useEffect(() => {
+    if (!hasActiveProcessing) return;
+    setNowSec(Date.now() / 1000);
+    const id = window.setInterval(() => {
+      setNowSec(Date.now() / 1000);
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [hasActiveProcessing]);
 
   useEffect(() => {
     if (!previewFile) return;
@@ -294,7 +314,7 @@ export function BatchQueuePanel({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-16">
       {/* Top: Queue Builder */}
       <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -491,30 +511,90 @@ export function BatchQueuePanel({
           No batch runs yet. Select multiple invoices above and click <strong>Queue Selected</strong>.
         </div>
       ) : (
-        batches.map((batch) => (
+        batches.map((batch, idx) => {
+          const isExpanded =
+            expandedBatches[batch.batch_id] !== undefined
+              ? expandedBatches[batch.batch_id]
+              : idx === 0;
+          const toggleBatch = () => {
+            const nextOpen = !isExpanded;
+            setExpandedBatches((prev) => ({ ...prev, [batch.batch_id]: nextOpen }));
+            if (nextOpen) {
+              window.setTimeout(() => {
+                const el = batchCardRefs.current[batch.batch_id];
+                if (!el) return;
+                const rect = el.getBoundingClientRect();
+                const bottomPad = 24;
+                if (rect.bottom > window.innerHeight - bottomPad) {
+                  const overflow = rect.bottom - (window.innerHeight - bottomPad);
+                  const maxScroll = Math.max(0, rect.top - 84);
+                  const delta = Math.min(overflow, maxScroll);
+                  if (delta > 0) {
+                    window.scrollBy({ top: delta, behavior: 'smooth' });
+                  }
+                }
+              }, 220);
+            }
+          };
+
+          return (
           <div
             key={batch.batch_id}
+            ref={(el) => {
+              batchCardRefs.current[batch.batch_id] = el;
+            }}
             className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xs"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-3">
-              <div>
+            <div
+              role="button"
+              tabIndex={0}
+              aria-expanded={isExpanded}
+              onClick={toggleBatch}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleBatch();
+                }
+              }}
+              className="flex cursor-pointer flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <span
+                  className={`mt-0.5 text-[#64748B] transition-transform duration-200 ${
+                    isExpanded ? 'rotate-90' : ''
+                  }`}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </span>
+                <div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-semibold text-[#172033]">
                     Batch #{batch.batch_id}
                   </span>
                   <span className="text-[11px] text-[#64748B]">{batch.created_at}</span>
-                  {!batch.completed && (
+                  {batch.counts.queued > 0 || batch.counts.processing > 0 ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-[#172033]">
                       <Loader2 className="h-2.5 w-2.5 animate-spin" />
                       Running
                     </span>
-                  )}
+                  ) : batch.counts.waiting_for_approval > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-[#475569]">
+                      Awaiting Approval
+                    </span>
+                  ) : null}
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-[#64748B]">
                   <span>Total: {batch.counts.total}</span>
                   <span>· Completed: {batch.counts.completed}</span>
                   <span>· Waiting Approval: {batch.counts.waiting_for_approval}</span>
                   <span>· Blocked/Held: {batch.counts.blocked_or_failed}</span>
+                  {batch.elapsed_seconds != null &&
+                    batch.counts.queued === 0 &&
+                    batch.counts.processing === 0 && (
+                      <span className="font-medium text-[#172033]">
+                        · {batch.elapsed_seconds}s (vs ~{batch.counts.total * 5}m manual)
+                      </span>
+                    )}
                   {(showBatchTokens || showTokenUsage) && showBatchTokens && batch.token_usage && (
                     <span className="font-mono text-[#475569]">
                       · Tokens: {batch.token_usage.total_tokens.toLocaleString()} (
@@ -525,12 +605,16 @@ export function BatchQueuePanel({
                   )}
                 </div>
               </div>
+              </div>
 
               {batch.counts.waiting_for_approval > 0 && (
                 <button
                   type="button"
                   disabled={decidingId === `all_${batch.batch_id}`}
-                  onClick={() => handleApproveAll(batch.batch_id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleApproveAll(batch.batch_id);
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#1F2937] disabled:opacity-50"
                 >
                   {decidingId === `all_${batch.batch_id}` && (
@@ -541,7 +625,13 @@ export function BatchQueuePanel({
               )}
             </div>
 
-            <div className="mt-3 divide-y divide-[#F1F5F9]">
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+              }`}
+            >
+              <div className="overflow-hidden">
+                <div className="mt-3 divide-y divide-[#F1F5F9] border-t border-[#F1F5F9] pt-1">
               {batch.items.map((item) => (
                 <div
                   key={item.item_id}
@@ -558,6 +648,17 @@ export function BatchQueuePanel({
                           {item.amount != null ? ` · $${item.amount.toLocaleString()}` : ''}
                         </span>
                       )}
+                      {item.status === 'PROCESSING' && item.started_at_ts ? (
+                        <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#172033]">
+                          {Math.max(0, Math.round(nowSec - item.started_at_ts))}s
+                        </span>
+                      ) : item.duration_sec != null &&
+                        item.status !== 'QUEUED' &&
+                        item.status !== 'PROCESSING' ? (
+                        <span className="font-mono text-[11px] text-[#64748B]">
+                          · {item.duration_sec}s
+                        </span>
+                      ) : null}
                       {showBatchTokens && item.token_usage && item.status !== 'QUEUED' && item.status !== 'PROCESSING' && (
                         <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#475569]">
                           {item.token_usage.total_tokens.toLocaleString()} tok · {item.token_usage.llm_calls} call(s)
@@ -602,9 +703,12 @@ export function BatchQueuePanel({
                   </div>
                 </div>
               ))}
+                </div>
+              </div>
             </div>
           </div>
-        ))
+          );
+        })
       )}
 
       {/* Slide-Over Document Preview Drawer */}

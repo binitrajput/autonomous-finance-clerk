@@ -6,6 +6,7 @@ import os
 import queue
 import sqlite3
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -630,6 +631,7 @@ def _derive_decision(result: Dict[str, Any]) -> str:
 
 def _execute_run_worker(run_id: str, req: StartRunRequest, org_id: int = 1) -> None:
     set_current_org_id(org_id)
+    run_started_ts = time.time()
     run_state = _RUNS[run_id]
     ev_queue: queue.Queue = run_state["queue"]
 
@@ -706,6 +708,7 @@ def _execute_run_worker(run_id: str, req: StartRunRequest, org_id: int = 1) -> N
         reason=reason_text,
         report=result.get("report"),
         org_id=org_id,
+        duration_sec=round(time.time() - run_started_ts, 2),
     )
 
     if result.get("success") and decision == "Approved & Posted":
@@ -983,6 +986,17 @@ def _sync_batch_items_on_approval(
                 _save_batch_db(batch)
 
 
+def _ensure_duration_column() -> None:
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(process_runs)").fetchall()}
+        if "duration_sec" not in cols:
+            conn.execute("ALTER TABLE process_runs ADD COLUMN duration_sec REAL")
+            conn.commit()
+    finally:
+        conn.close()
+
+
 def _record_process_run(
     task: str,
     invoice_number: Optional[str],
@@ -993,13 +1007,15 @@ def _record_process_run(
     reason: Optional[str],
     report: Optional[str],
     org_id: int = 1,
+    duration_sec: Optional[float] = None,
 ) -> None:
+    _ensure_duration_column()
     conn = sqlite3.connect(config.DB_PATH)
     try:
         conn.execute(
-            """INSERT INTO process_runs (org_id, task, invoice_number, vendor_name, amount, status, decision, reason, report)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (org_id, task, invoice_number, vendor_name, amount, status, decision, reason, report),
+            """INSERT INTO process_runs (org_id, task, invoice_number, vendor_name, amount, status, decision, reason, report, duration_sec)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (org_id, task, invoice_number, vendor_name, amount, status, decision, reason, report, duration_sec),
         )
         conn.commit()
     finally:
@@ -1039,15 +1055,18 @@ def _resolve_vendor_id(vendor_name: str, steps: List[Dict[str, Any]], org_id: in
 def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1) -> None:
     """Non-blocking Park & Resume batch worker: never stalls the queue on human approval."""
     set_current_org_id(org_id)
+    batch_started_ts = time.time()
     with _BATCH_LOCK:
         item_ids = [item["item_id"] for item in _BATCHES[batch_id]["items"]]
 
     for item_id in item_ids:
+        item_started_ts = time.time()
         with _BATCH_LOCK:
             item = next(i for i in _BATCHES[batch_id]["items"] if i["item_id"] == item_id)
             filename = item["filename"]
             item["status"] = "PROCESSING"
             item["decision"] = "Processing..."
+            item["started_at_ts"] = item_started_ts
 
         parked_approval: Dict[str, Any] = {}
 
@@ -1143,6 +1162,7 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1
             reason=reason_text,
             report=result.get("report"),
             org_id=org_id,
+            duration_sec=round(time.time() - item_started_ts, 2),
         )
 
         with _BATCH_LOCK:
@@ -1156,10 +1176,12 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1
             item["po_number"] = invoice_data.get("po_number")
             item["ledger_entry_id"] = result.get("facts", {}).get("ledger_entry_id")
             item["token_usage"] = item_tokens
+            item["duration_sec"] = round(time.time() - item_started_ts, 1)
             _save_batch_db(_BATCHES[batch_id])
 
     with _BATCH_LOCK:
         _BATCHES[batch_id]["completed"] = True
+        _BATCHES[batch_id]["elapsed_seconds"] = round(time.time() - batch_started_ts, 1)
         _save_batch_db(_BATCHES[batch_id])
 
 
@@ -1236,6 +1258,7 @@ def _serialize_batch(batch: Dict[str, Any]) -> Dict[str, Any]:
         "batch_id": batch["batch_id"],
         "created_at": batch["created_at"],
         "completed": batch["completed"],
+        "elapsed_seconds": batch.get("elapsed_seconds"),
         "counts": counts,
         "token_usage": token_usage,
         "items": public_items,
