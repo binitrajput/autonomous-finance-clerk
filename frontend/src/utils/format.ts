@@ -83,6 +83,13 @@ export interface SampleInvoicePreset {
 
 export const SAMPLE_INVOICES: SampleInvoicePreset[] = [
   {
+    file: 'zamp_ZMP-2026-1094.pdf',
+    vendor: 'Zamp AI',
+    scenario: 'Zamp AI',
+    description: 'Zamp · PO-RME-2026-07',
+    amount: '$16,108',
+  },
+  {
     file: 'tcs_INV-2026-4410.pdf',
     vendor: 'TCS',
     scenario: 'Happy Path',
