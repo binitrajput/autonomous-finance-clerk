@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  Eye,
   FileText,
   Layers,
   Loader2,
@@ -10,6 +12,7 @@ import {
   Search,
   ShieldAlert,
   Upload,
+  X,
   XCircle,
 } from 'lucide-react';
 import type { InvoiceFile, TokenUsage } from '../types';
@@ -60,15 +63,15 @@ function statusBadge(status: string) {
   switch (status) {
     case 'COMPLETED':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#16A34A] ring-1 ring-emerald-200">
           <CheckCircle2 className="h-3 w-3" />
           Completed
         </span>
       );
     case 'WAITING_FOR_APPROVAL':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200">
-          <ShieldAlert className="h-3 w-3" />
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569] ring-1 ring-slate-200">
+          <ShieldAlert className="h-3 w-3 text-[#64748B]" />
           Waiting Approval
         </span>
       );
@@ -88,24 +91,27 @@ function statusBadge(status: string) {
       );
     case 'REVIEW_REQUIRED':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569] ring-1 ring-slate-300">
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569] ring-1 ring-slate-200">
           <AlertTriangle className="h-3 w-3 text-[#64748B]" />
-          REVIEW REQUIRED
+          Review Required
         </span>
       );
     case 'DUPLICATE_BLOCKED':
     case 'MALFORMED_BLOCKED':
     case 'APPROVAL_REJECTED':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-800 ring-1 ring-orange-200">
-          <AlertTriangle className="h-3 w-3" />
-          {status.replace(/_/g, ' ')}
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569] ring-1 ring-slate-200">
+          <AlertTriangle className="h-3 w-3 text-[#64748B]" />
+          {status
+            .toLowerCase()
+            .replace(/_/g, ' ')
+            .replace(/\b\w/g, (c) => c.toUpperCase())}
         </span>
       );
     default:
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-[#DC2626] ring-1 ring-red-200">
-          <XCircle className="h-3 w-3" />
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-[#475569] ring-1 ring-slate-200">
+          <XCircle className="h-3 w-3 text-[#64748B]" />
           {status}
         </span>
       );
@@ -140,7 +146,18 @@ export function BatchQueuePanel({
   const [starting, setStarting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [showBatchTokens, setShowBatchTokens] = useState(false);
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!previewFile) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewFile(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewFile]);
 
   const fetchBatches = useCallback(async () => {
     try {
@@ -417,22 +434,28 @@ export function BatchQueuePanel({
                           onChange={() => toggleFile(inv.filename)}
                           className="h-3.5 w-3.5 shrink-0 rounded border-[#CBD5E1] accent-[#111827]"
                         />
-                        <span
-                          className={`inline-flex w-11 shrink-0 justify-center rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            ext === 'PDF'
-                              ? 'bg-red-50 text-[#DC2626] ring-1 ring-red-200/70'
-                              : ext === 'JSON'
-                              ? 'bg-slate-100 text-[#475569] ring-1 ring-slate-200'
-                              : 'bg-emerald-50 text-[#16A34A] ring-1 ring-emerald-200/70'
-                          }`}
-                        >
+                        <span className="inline-flex w-11 shrink-0 justify-center rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#475569] ring-1 ring-slate-200">
                           {ext}
                         </span>
                         <span className="truncate font-medium text-[#172033]">{inv.filename}</span>
                       </div>
-                      <span className="shrink-0 font-mono text-[11px] text-[#64748B]">
-                        {(inv.size_bytes / 1024).toFixed(1)} KB
-                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-mono text-[11px] text-[#64748B]">
+                          {(inv.size_bytes / 1024).toFixed(1)} KB
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setPreviewFile(inv.filename);
+                          }}
+                          title={`Preview ${inv.filename}`}
+                          className="rounded p-1 text-[#64748B] transition hover:bg-slate-200/70 hover:text-[#172033]"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </label>
                   );
                 })
@@ -443,6 +466,26 @@ export function BatchQueuePanel({
       </div>
 
       {/* Active & Past Batches */}
+      {batches.length > 0 && (
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+            Batch Runs ({batches.length})
+          </h3>
+          <button
+            type="button"
+            onClick={() => setShowBatchTokens((v) => !v)}
+            aria-pressed={showBatchTokens}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+              showBatchTokens
+                ? 'border-[#111827] bg-[#111827] text-white'
+                : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#172033]'
+            }`}
+          >
+            <span>{showBatchTokens ? 'Hide Tokens' : 'Show Tokens'}</span>
+          </button>
+        </div>
+      )}
+
       {batches.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[#E2E8F0] bg-white p-8 text-center text-xs text-[#64748B]">
           No batch runs yet. Select multiple invoices above and click <strong>Queue Selected</strong>.
@@ -470,13 +513,11 @@ export function BatchQueuePanel({
                 <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-[#64748B]">
                   <span>Total: {batch.counts.total}</span>
                   <span>· Completed: {batch.counts.completed}</span>
-                  <span className="font-medium text-amber-800">
-                    · Waiting Approval: {batch.counts.waiting_for_approval}
-                  </span>
+                  <span>· Waiting Approval: {batch.counts.waiting_for_approval}</span>
                   <span>· Blocked/Held: {batch.counts.blocked_or_failed}</span>
-                  {showTokenUsage && batch.token_usage && (
-                    <span className="font-mono text-[#172033]">
-                      · Batch Tokens: {batch.token_usage.total_tokens.toLocaleString()} (
+                  {(showBatchTokens || showTokenUsage) && showBatchTokens && batch.token_usage && (
+                    <span className="font-mono text-[#475569]">
+                      · Tokens: {batch.token_usage.total_tokens.toLocaleString()} (
                       {batch.token_usage.prompt_tokens.toLocaleString()} in /{' '}
                       {batch.token_usage.completion_tokens.toLocaleString()} out ·{' '}
                       {batch.token_usage.llm_calls} calls)
@@ -517,43 +558,119 @@ export function BatchQueuePanel({
                           {item.amount != null ? ` · $${item.amount.toLocaleString()}` : ''}
                         </span>
                       )}
-                      {showTokenUsage && item.token_usage && item.status !== 'QUEUED' && item.status !== 'PROCESSING' && (
+                      {showBatchTokens && item.token_usage && item.status !== 'QUEUED' && item.status !== 'PROCESSING' && (
                         <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#475569]">
                           {item.token_usage.total_tokens.toLocaleString()} tok · {item.token_usage.llm_calls} call(s)
                         </span>
                       )}
                     </div>
-                    {item.reason && (
+                    {item.reason && item.status !== 'COMPLETED' && (
                       <p className="mt-1 text-[11px] text-[#64748B]">{item.reason}</p>
                     )}
                   </div>
 
-                  {item.status === 'WAITING_FOR_APPROVAL' && (
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={decidingId === item.item_id}
-                        onClick={() => handleDecideItem(batch.batch_id, item.item_id, true)}
-                        className="rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1F2937] disabled:opacity-50"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={decidingId === item.item_id}
-                        onClick={() => handleDecideItem(batch.batch_id, item.item_id, false)}
-                        className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewFile(item.filename)}
+                      title={`Preview ${item.filename}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#64748B] transition hover:bg-[#F8FAFC] hover:text-[#172033]"
+                    >
+                      <Eye className="h-3 w-3" />
+                      <span>Preview</span>
+                    </button>
+                    {item.status === 'WAITING_FOR_APPROVAL' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={decidingId === item.item_id}
+                          onClick={() => handleDecideItem(batch.batch_id, item.item_id, true)}
+                          className="rounded-md bg-[#111827] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1F2937] disabled:opacity-50"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={decidingId === item.item_id}
+                          onClick={() => handleDecideItem(batch.batch_id, item.item_id, false)}
+                          className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] hover:bg-[#F8FAFC] hover:text-[#172033] disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           </div>
         ))
       )}
+
+      {/* Slide-Over Document Preview Drawer */}
+      {previewFile && (() => {
+        const fileUrl = `/api/invoices/file/${encodeURIComponent(previewFile)}`;
+        const isImage = /\.(png|jpe?g|webp)$/i.test(previewFile);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Preview ${previewFile}`}
+            className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+            onClick={() => setPreviewFile(null)}
+          >
+            <div
+              className="flex h-full w-full max-w-2xl flex-col border-l border-[#E2E8F0] bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
+                    Invoice Preview
+                  </p>
+                  <p className="truncate font-mono text-xs font-semibold text-[#172033]">
+                    {previewFile}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <a
+                    href={fileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] hover:text-[#172033]"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>Open</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewFile(null)}
+                    aria-label="Close invoice preview"
+                    className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#172033]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-auto bg-[#F8FAFC] p-3">
+                {isImage ? (
+                  <img
+                    src={fileUrl}
+                    alt={previewFile}
+                    className="mx-auto max-h-full rounded border border-[#E2E8F0] object-contain"
+                  />
+                ) : (
+                  <iframe
+                    src={fileUrl}
+                    title={previewFile}
+                    className="h-full min-h-[480px] w-full rounded border border-[#E2E8F0] bg-white"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
