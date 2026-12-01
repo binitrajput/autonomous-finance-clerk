@@ -759,6 +759,7 @@ export function App() {
           <RunHistory
             runs={runs}
             ledgerEntries={erpState?.ledger || []}
+            invoices={invoices}
             loading={dataLoading}
             error={dataError}
             onPayNow={handleOpenPayment}

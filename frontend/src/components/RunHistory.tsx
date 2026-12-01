@@ -7,14 +7,16 @@ import {
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
   Eye,
   FileText,
   History,
+  PanelLeft,
   Search,
   X,
   XCircle,
 } from 'lucide-react';
-import type { ProcessRunRecord } from '../types';
+import type { InvoiceFile, ProcessRunRecord } from '../types';
 import { formatCurrency, formatLocalTime, downloadCsv } from '../utils/format';
 import { AuditReportView } from './AuditReportView';
 import type { PaymentTarget } from './PaymentModal';
@@ -22,9 +24,23 @@ import type { PaymentTarget } from './PaymentModal';
 interface RunHistoryProps {
   runs: ProcessRunRecord[];
   ledgerEntries: Array<Record<string, unknown>>;
+  invoices?: InvoiceFile[];
   loading: boolean;
   error: string | null;
   onPayNow: (target: PaymentTarget) => void;
+}
+
+function extractRunFilename(task: string, invoices: InvoiceFile[] = []): string | null {
+  if (!task) return null;
+  const lower = task.toLowerCase();
+  const sorted = [...invoices].sort((a, b) => b.filename.length - a.filename.length);
+  for (const inv of sorted) {
+    if (lower.includes(inv.filename.toLowerCase())) {
+      return inv.filename;
+    }
+  }
+  const m = task.match(/([^\s/\\]+\.(?:pdf|json|png|jpe?g|webp))/i);
+  return m ? m[1] : null;
 }
 
 type StatusFilter = 'ALL' | 'APPROVED' | 'REVIEW' | 'BLOCKED';
@@ -56,6 +72,7 @@ function RunStatusPill({ status }: { status: string }) {
 export function RunHistory({
   runs,
   ledgerEntries,
+  invoices = [],
   loading,
   error,
   onPayNow,
@@ -66,10 +83,12 @@ export function RunHistory({
   const [sortAsc, setSortAsc] = useState(false);
   const [selectedRun, setSelectedRun] = useState<ProcessRunRecord | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
+  const [showPdf, setShowPdf] = useState(false);
 
   useEffect(() => {
     if (!selectedRun) return;
     setCopiedReport(false);
+    setShowPdf(false);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setSelectedRun(null);
     };
@@ -365,12 +384,17 @@ export function RunHistory({
         </div>
       </div>
 
-      {/* Right-Side Slide-Over Audit Drawer */}
+      {/* Right-Side Slide-Over Audit Drawer (expands left for Split-View PDF Preview) */}
       {selectedRun && (() => {
         const { matchingLedger, ledgerStatus, isPostedRun, canPay } =
           getRunLedgerMeta(selectedRun);
         const reportText =
           selectedRun.report || selectedRun.reason || 'No detailed report recorded.';
+        const runFilename = extractRunFilename(selectedRun.task, invoices);
+        const fileUrl = runFilename
+          ? `/api/invoices/file/${encodeURIComponent(runFilename)}`
+          : null;
+        const isImage = runFilename ? /\.(png|jpe?g|webp)$/i.test(runFilename) : false;
 
         return (
           <div
@@ -381,7 +405,9 @@ export function RunHistory({
             onClick={() => setSelectedRun(null)}
           >
             <div
-              className="flex h-full w-full max-w-2xl flex-col border-l border-[#E2E8F0] bg-white shadow-2xl"
+              className={`flex h-full w-full flex-col border-l border-[#E2E8F0] bg-white shadow-2xl transition-all duration-200 ${
+                showPdf && fileUrl ? 'max-w-6xl' : 'max-w-2xl'
+              }`}
               onClick={(e) => e.stopPropagation()}
             >
               {/* Sticky Drawer Header */}
@@ -404,6 +430,20 @@ export function RunHistory({
                   </h3>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {fileUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPdf((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                        showPdf
+                          ? 'border-[#111827] bg-[#111827] text-white'
+                          : 'border-[#E2E8F0] bg-white text-[#172033] hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <PanelLeft className="h-3.5 w-3.5" />
+                      <span>{showPdf ? 'Hide Invoice' : 'View Invoice'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={async () => {
@@ -440,64 +480,107 @@ export function RunHistory({
                 </div>
               </div>
 
-              {/* At-a-Glance Summary Strip */}
-              <div className="border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-3.5">
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2">
-                    <p className="text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
-                      Invoice #
-                    </p>
-                    <p className="mt-0.5 truncate text-xs font-semibold text-[#172033]">
-                      {selectedRun.invoice_number || '—'}
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2">
-                    <p className="text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
-                      Vendor
-                    </p>
-                    <p className="mt-0.5 truncate text-xs font-semibold text-[#172033]">
-                      {selectedRun.vendor_name || '—'}
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2">
-                    <p className="text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
-                      Amount
-                    </p>
-                    <p className="mt-0.5 truncate text-xs font-semibold text-[#172033]">
-                      {formatCurrency(selectedRun.amount)}
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2">
-                    <p className="text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
-                      Processed
-                    </p>
-                    <p className="mt-0.5 truncate text-xs font-medium text-[#172033]">
-                      {formatLocalTime(selectedRun.created_at)}
-                    </p>
-                  </div>
-                </div>
-
-                {(selectedRun.decision || selectedRun.reason) && (
-                  <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs">
-                    <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" />
-                    <div className="min-w-0">
-                      <span className="font-semibold text-[#172033]">
-                        {selectedRun.decision || 'Decision'}:
-                      </span>{' '}
-                      <span className="text-[#475569]">
-                        {selectedRun.reason || selectedRun.task}
+              {/* Split Body: Optional Left Document Preview + Right Audit Report */}
+              <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+                {showPdf && fileUrl && runFilename && (
+                  <div className="flex min-h-[300px] flex-col border-b border-[#E2E8F0] bg-[#F8FAFC] lg:w-1/2 lg:border-b-0 lg:border-r">
+                    <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5">
+                      <span className="truncate font-mono text-[11px] font-medium text-[#475569]">
+                        {runFilename}
                       </span>
+                      <a
+                        href={fileUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#475569] hover:text-[#172033]"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>Open</span>
+                      </a>
+                    </div>
+                    <div className="flex-1 overflow-auto p-2">
+                      {isImage ? (
+                        <img
+                          src={fileUrl}
+                          alt={runFilename}
+                          className="mx-auto max-h-full rounded border border-[#E2E8F0] object-contain"
+                        />
+                      ) : (
+                        <iframe
+                          src={fileUrl}
+                          title={runFilename}
+                          className="h-full min-h-[360px] w-full rounded border border-[#E2E8F0] bg-white"
+                        />
+                      )}
                     </div>
                   </div>
                 )}
-              </div>
 
-              {/* Scrollable Detailed Report */}
-              <div className="flex-1 overflow-y-auto px-6 py-4">
-                <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                  Full Audit Report
-                </p>
-                <AuditReportView markdown={reportText} />
+                <div
+                  className={`flex min-h-0 flex-1 flex-col ${
+                    showPdf && fileUrl ? 'lg:w-1/2' : 'w-full'
+                  }`}
+                >
+                  {/* At-a-Glance Summary Strip */}
+                  <div className="border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-3.5">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                      <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2">
+                        <p className="text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
+                          Invoice #
+                        </p>
+                        <p className="mt-0.5 truncate text-xs font-semibold text-[#172033]">
+                          {selectedRun.invoice_number || '—'}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2">
+                        <p className="text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
+                          Vendor
+                        </p>
+                        <p className="mt-0.5 truncate text-xs font-semibold text-[#172033]">
+                          {selectedRun.vendor_name || '—'}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2">
+                        <p className="text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
+                          Amount
+                        </p>
+                        <p className="mt-0.5 truncate text-xs font-semibold text-[#172033]">
+                          {formatCurrency(selectedRun.amount)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2">
+                        <p className="text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
+                          Processed
+                        </p>
+                        <p className="mt-0.5 truncate text-xs font-medium text-[#172033]">
+                          {formatLocalTime(selectedRun.created_at)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {(selectedRun.decision || selectedRun.reason) && (
+                      <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs">
+                        <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                        <div className="min-w-0">
+                          <span className="font-semibold text-[#172033]">
+                            {selectedRun.decision || 'Decision'}:
+                          </span>{' '}
+                          <span className="text-[#475569]">
+                            {selectedRun.reason || selectedRun.task}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Scrollable Detailed Report */}
+                  <div className="flex-1 overflow-y-auto px-6 py-4">
+                    <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                      Full Audit Report
+                    </p>
+                    <AuditReportView markdown={reportText} />
+                  </div>
+                </div>
               </div>
 
               {/* Sticky Drawer Footer */}
