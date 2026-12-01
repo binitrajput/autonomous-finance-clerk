@@ -7,4 +7,5 @@ venv/
 .pytest_cache/
 logs/*.log
 logs/*.md
+invoices/org_*/
 .DS_Store

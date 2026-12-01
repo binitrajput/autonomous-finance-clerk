@@ -5,6 +5,7 @@ import json
 import re
 from typing import Dict, Any, List
 import config
+from tools.database import get_current_org_id
 
 
 def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
@@ -17,7 +18,9 @@ def search_invoices(vendor_name: str = "", query: str = "") -> Dict[str, Any]:
     Returns:
         Dict with list of matching file paths, their metadata, and count.
     """
-    invoice_dir = config.INVOICE_DIR
+    base_dir = os.path.abspath(config.INVOICE_DIR)
+    org_id = get_current_org_id()
+    invoice_dir = base_dir if org_id == 1 else os.path.join(base_dir, f"org_{org_id}")
     if not os.path.exists(invoice_dir):
         return {"success": False, "error": f"Invoice directory not found: {invoice_dir}", "files": []}
 

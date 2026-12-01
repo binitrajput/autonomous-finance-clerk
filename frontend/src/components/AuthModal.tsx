@@ -1,26 +1,67 @@
-import { Building2, LogOut, Mail, UserCheck, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Building2, Check, Loader2, LogOut, Mail, Pencil, UserCheck, X } from 'lucide-react';
 import type { AuthUserInfo } from './LoginView';
 
 interface AuthModalProps {
   open: boolean;
   authUser: AuthUserInfo | null;
+  setupMode?: boolean;
   onClose: () => void;
   onSwitchToDemo: () => Promise<void>;
+  onRenameOrg: (newName: string) => Promise<void>;
   onSignOut: () => void;
 }
 
 export function AuthModal({
   open,
   authUser,
+  setupMode = false,
   onClose,
   onSwitchToDemo,
+  onRenameOrg,
   onSignOut,
 }: AuthModalProps) {
-  if (!open) return null;
+  const [editingOrg, setEditingOrg] = useState(false);
+  const [orgInput, setOrgInput] = useState('');
+  const [savingOrg, setSavingOrg] = useState(false);
+  const [orgError, setOrgError] = useState<string | null>(null);
 
   const orgName = authUser?.org_name || 'Radha Madhav Enterprises';
   const email = authUser?.email;
   const mode = authUser?.mode || 'demo';
+
+  useEffect(() => {
+    if (open) {
+      setEditingOrg(setupMode && mode !== 'demo');
+      setOrgInput(setupMode ? '' : orgName);
+      setOrgError(null);
+    }
+  }, [open, orgName, setupMode, mode]);
+
+  if (!open) return null;
+
+  const handleSaveOrg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = orgInput.trim();
+    if (!trimmed) {
+      setOrgError('Organization name cannot be empty.');
+      return;
+    }
+    if (trimmed === orgName) {
+      setEditingOrg(false);
+      return;
+    }
+    setSavingOrg(true);
+    setOrgError(null);
+    try {
+      await onRenameOrg(trimmed);
+      setEditingOrg(false);
+    } catch (err) {
+      setOrgError(err instanceof Error ? err.message : 'Failed to rename organization.');
+    } finally {
+      setSavingOrg(false);
+    }
+  };
 
   return (
     <div
@@ -37,10 +78,12 @@ export function AuthModal({
             </div>
             <div>
               <h2 id="auth-modal-title" className="text-sm font-semibold text-[#172033]">
-                Workspace &amp; Authentication
+                {setupMode ? 'Name Your Organization' : 'Workspace & Authentication'}
               </h2>
               <p className="text-[11px] text-[#64748B]">
-                Active organization session and workspace switcher
+                {setupMode
+                  ? 'Set your company or workspace name (you can rename it anytime)'
+                  : 'Active organization session and workspace switcher'}
               </p>
             </div>
           </div>
@@ -57,7 +100,68 @@ export function AuthModal({
         <div className="mt-4 space-y-3">
           {/* Active Session Card */}
           <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
-            <p className="truncate text-xs font-semibold text-[#172033]">{orgName}</p>
+            {editingOrg ? (
+              <form onSubmit={handleSaveOrg} className="space-y-2">
+                <label className="block text-[11px] font-medium text-[#64748B]">
+                  Organization Name
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={100}
+                    value={orgInput}
+                    onChange={(e) => setOrgInput(e.target.value)}
+                    placeholder="e.g. Acme Global Corp"
+                    className="min-w-0 flex-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingOrg}
+                    aria-label="Save organization name"
+                    className="inline-flex items-center gap-1 rounded-md bg-[#111827] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1F2937] disabled:opacity-60"
+                  >
+                    {savingOrg ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Check className="h-3 w-3" />
+                    )}
+                    <span>Save</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingOrg}
+                    onClick={() => {
+                      setEditingOrg(false);
+                      setOrgInput(orgName);
+                      setOrgError(null);
+                    }}
+                    className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5 text-[11px] font-medium text-[#64748B] hover:text-[#172033]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                {orgError && <p className="text-[11px] text-[#DC2626]">{orgError}</p>}
+              </form>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <p className="truncate text-xs font-semibold text-[#172033]">{orgName}</p>
+                {mode !== 'demo' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrgInput(orgName);
+                      setOrgError(null);
+                      setEditingOrg(true);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#475569] transition hover:bg-[#F1F5F9] hover:text-[#172033]"
+                  >
+                    <Pencil className="h-2.5 w-2.5" />
+                    <span>Rename</span>
+                  </button>
+                )}
+              </div>
+            )}
             {email && <p className="mt-0.5 truncate text-[11px] text-[#64748B]">{email}</p>}
 
             <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] ring-1 ring-[#E2E8F0]">

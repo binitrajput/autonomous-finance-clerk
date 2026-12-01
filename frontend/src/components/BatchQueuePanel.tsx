@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  FileText,
   Layers,
   Loader2,
   Play,
+  Search,
   ShieldAlert,
   Upload,
   XCircle,
@@ -121,6 +123,19 @@ export function BatchQueuePanel({
   onShowToast,
 }: BatchQueuePanelProps) {
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'PDF' | 'JSON'>('ALL');
+
+  const filteredInvoices = useMemo(() => {
+    const q = invoiceSearch.trim().toLowerCase();
+    return invoices.filter((inv) => {
+      const ext = inv.type.toUpperCase();
+      if (typeFilter === 'PDF' && ext !== 'PDF') return false;
+      if (typeFilter === 'JSON' && ext !== 'JSON') return false;
+      if (q && !inv.filename.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [invoices, invoiceSearch, typeFilter]);
   const [batches, setBatches] = useState<BatchRecord[]>([]);
   const [starting, setStarting] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -335,36 +350,96 @@ export function BatchQueuePanel({
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {invoices.map((inv) => {
-            const checked = selectedFiles.includes(inv.filename);
-            return (
-              <label
-                key={inv.filename}
-                className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition ${
-                  checked
-                    ? 'border-[#111827] bg-[#F8FAFC]'
-                    : 'border-[#E2E8F0] bg-white hover:border-[#CBD5E1]'
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleFile(inv.filename)}
-                    className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#111827]"
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate font-medium text-[#172033]">{inv.filename}</div>
-                    <div className="truncate text-[11px] text-[#64748B]">
-                      {inv.type.toUpperCase()} · {(inv.size_bytes / 1024).toFixed(1)} KB
-                    </div>
-                  </div>
+        {invoices.length === 0 ? (
+          <div className="mt-4 flex flex-col items-center justify-center rounded-lg border border-dashed border-[#E2E8F0] bg-[#F8FAFC] px-4 py-8 text-center">
+            <FileText className="h-6 w-6 text-[#94A3B8]" />
+            <p className="mt-2 text-xs font-semibold text-[#172033]">
+              No invoices uploaded to this organization yet
+            </p>
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Click <strong>Upload Multiple PDFs</strong> above to add invoices to your private batch queue.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-2.5">
+            {/* Search & Type Filter Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="relative min-w-[200px] flex-1 max-w-xs">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#94A3B8]" />
+                <input
+                  type="text"
+                  value={invoiceSearch}
+                  onChange={(e) => setInvoiceSearch(e.target.value)}
+                  placeholder="Filter invoices by filename..."
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pl-8 pr-3 text-xs text-[#172033] placeholder:text-[#94A3B8] focus:border-[#111827] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {(['ALL', 'PDF', 'JSON'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setTypeFilter(t)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                      typeFilter === t
+                        ? 'bg-[#111827] text-white'
+                        : 'border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#172033]'
+                    }`}
+                  >
+                    {t === 'ALL' ? `All (${invoices.length})` : t}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Compact Scrollable Invoice List */}
+            <div className="max-h-[260px] divide-y divide-[#F1F5F9] overflow-y-auto rounded-lg border border-[#E2E8F0] bg-white">
+              {filteredInvoices.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-[#64748B]">
+                  No invoices match &ldquo;{invoiceSearch}&rdquo;.
                 </div>
-              </label>
-            );
-          })}
-        </div>
+              ) : (
+                filteredInvoices.map((inv) => {
+                  const checked = selectedFiles.includes(inv.filename);
+                  const ext = inv.type.toUpperCase();
+                  return (
+                    <label
+                      key={inv.filename}
+                      className={`flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2 text-xs transition ${
+                        checked ? 'bg-[#F8FAFC]' : 'hover:bg-[#F8FAFC]/70'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleFile(inv.filename)}
+                          className="h-3.5 w-3.5 shrink-0 rounded border-[#CBD5E1] accent-[#111827]"
+                        />
+                        <span
+                          className={`inline-flex w-11 shrink-0 justify-center rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            ext === 'PDF'
+                              ? 'bg-red-50 text-[#DC2626] ring-1 ring-red-200/70'
+                              : ext === 'JSON'
+                              ? 'bg-slate-100 text-[#475569] ring-1 ring-slate-200'
+                              : 'bg-emerald-50 text-[#16A34A] ring-1 ring-emerald-200/70'
+                          }`}
+                        >
+                          {ext}
+                        </span>
+                        <span className="truncate font-medium text-[#172033]">{inv.filename}</span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] text-[#64748B]">
+                        {(inv.size_bytes / 1024).toFixed(1)} KB
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Active & Past Batches */}

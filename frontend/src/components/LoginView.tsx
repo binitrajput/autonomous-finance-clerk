@@ -7,7 +7,6 @@ import {
   Loader2,
   Lock,
   Mail,
-  ShieldCheck,
   User,
   UserCheck,
 } from 'lucide-react';
@@ -18,6 +17,7 @@ export interface AuthUserInfo {
   org_name: string;
   mode: string;
   avatar_url?: string | null;
+  is_new_user?: boolean;
 }
 
 interface LoginViewProps {
@@ -91,6 +91,7 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
               org_name: data.org_name || data.workspace || 'Organization',
               mode: 'google',
               avatar_url: data.avatar_url ?? null,
+              is_new_user: Boolean(data.is_new_user),
             });
           } catch {
             setError('Could not complete Google Sign-In.');
@@ -99,25 +100,46 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
           }
         },
       });
-      googleBtnRef.current.innerHTML = '';
-      gsi.renderButton(googleBtnRef.current, {
-        theme: 'outline',
-        size: 'large',
-        width: '100%',
+      let lastWidth = 0;
+      const renderGoogleButton = () => {
+        if (!googleBtnRef.current) return;
+        const measured = Math.round(googleBtnRef.current.getBoundingClientRect().width);
+        const btnWidth = Math.min(400, Math.max(240, measured || 400));
+        if (btnWidth === lastWidth) return;
+        lastWidth = btnWidth;
+        googleBtnRef.current.innerHTML = '';
+        gsi.renderButton(googleBtnRef.current, {
+          theme: 'outline',
+          size: 'large',
+          width: btnWidth,
+        });
+      };
+
+      renderGoogleButton();
+
+      const observer = new ResizeObserver(() => {
+        renderGoogleButton();
       });
+      observer.observe(googleBtnRef.current);
+      return () => observer.disconnect();
     };
 
+    let cleanupObserver: (() => void) | undefined;
+
     if (win.google?.accounts?.id) {
-      initGoogle();
-      return;
+      cleanupObserver = initGoogle();
+      return () => cleanupObserver?.();
     }
 
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.defer = true;
-    script.onload = initGoogle;
+    script.onload = () => {
+      cleanupObserver = initGoogle();
+    };
     document.head.appendChild(script);
+    return () => cleanupObserver?.();
   }, [googleClientId, onAuthSuccess]);
 
   const handleDemoClick = async () => {
@@ -168,7 +190,7 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
     <div className="flex min-h-screen flex-col justify-between bg-[#F8FAFC] px-4 py-8 text-[#172033]">
       <div />
 
-      <div className="mx-auto w-full max-w-md">
+      <div className="mx-auto w-full max-w-[450px]">
         <div className="mb-5 flex flex-col items-center text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#111827] text-white shadow-sm">
             <Activity className="h-6 w-6 text-white" />
@@ -330,7 +352,7 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
           </form>
 
           {googleClientId ? (
-            <div ref={googleBtnRef} className="mt-3 flex justify-center" />
+            <div ref={googleBtnRef} className="mt-3 w-full" />
           ) : (
             <button
               type="button"
@@ -369,10 +391,6 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
             </div>
           )}
 
-          <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-[#64748B]">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#16A34A]" />
-            <span>HS256 JWT Session · Isolated Organization ERP</span>
-          </div>
         </div>
       </div>
 

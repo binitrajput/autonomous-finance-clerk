@@ -196,7 +196,11 @@ export function AppHeader({
             onClick={() => setMenuOpen((o) => !o)}
             aria-expanded={menuOpen}
             aria-label="Open profile menu"
-            title={`${userName} · ${workspaceName}`}
+            title={
+              userName.trim().toLowerCase() === workspaceName.trim().toLowerCase()
+                ? workspaceName
+                : `${workspaceName} · ${userName}`
+            }
             className={`flex h-9 w-9 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-[#E2E8F0] bg-[#111827] text-xs font-semibold text-white transition-all duration-150 hover:scale-105 hover:ring-4 hover:ring-slate-200/80 ${
               menuOpen ? 'scale-105 ring-4 ring-slate-200/80' : ''
             }`}
@@ -238,10 +242,12 @@ export function AppHeader({
                   </div>
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-[#172033]">
-                      {userName}
+                      {workspaceName}
                     </p>
                     <p className="truncate text-[11px] text-[#64748B]">
-                      {workspaceName}
+                      {userName.trim().toLowerCase() === workspaceName.trim().toLowerCase()
+                        ? 'Organization Admin'
+                        : userName}
                     </p>
                   </div>
                 </div>

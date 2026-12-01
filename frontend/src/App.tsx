@@ -84,6 +84,7 @@ export function App() {
   const [resetModalOpen, setResetModalOpen] = useState<boolean>(false);
   const [resetting, setResetting] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [orgSetupPrompt, setOrgSetupPrompt] = useState<boolean>(false);
   const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [selectedModel, setSelectedModel] = useState<string>(() => {
@@ -174,7 +175,13 @@ export function App() {
       }
       if (invRes.ok) {
         const invData = await invRes.json();
-        setInvoices(invData.invoices || []);
+        const loadedInvoices: InvoiceFile[] = invData.invoices || [];
+        setInvoices(loadedInvoices);
+        setSelectedFile((prev) =>
+          loadedInvoices.some((inv) => inv.filename === prev)
+            ? prev
+            : loadedInvoices[0]?.filename || ''
+        );
       }
       if (runsRes.ok) {
         const rData = await runsRes.json();
@@ -251,6 +258,26 @@ export function App() {
       // ignore storage errors
     }
     setIsAuthenticated(true);
+    if (info.is_new_user && info.mode === 'google') {
+      setOrgSetupPrompt(true);
+      setAuthModalOpen(true);
+    }
+  };
+
+  const handleRenameOrg = async (newName: string) => {
+    const res = await fetch('/api/auth/organization', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ organization_name: newName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || 'Could not update organization name.');
+    }
+    const updatedName = data.org_name || newName;
+    setAuthUser((prev) => (prev ? { ...prev, org_name: updatedName } : prev));
+    setOrgSetupPrompt(false);
+    showToast('success', `Organization renamed to '${updatedName}'.`);
   };
 
   const handleSignOut = async () => {
@@ -569,17 +596,19 @@ export function App() {
                     onRemove={handleRemoveUpload}
                   />
 
-                  <SampleInvoiceSelector
-                    selectedFile={selectedFile}
-                    disabled={isRunning}
-                    onSelect={(file) => {
-                      setSelectedFile(file);
-                      setUploadedFile(null);
-                      setRunResult(null);
-                      setSteps([]);
-                      setApprovalPrompt(null);
-                    }}
-                  />
+                  {authUser?.mode === 'demo' && (
+                    <SampleInvoiceSelector
+                      selectedFile={selectedFile}
+                      disabled={isRunning}
+                      onSelect={(file) => {
+                        setSelectedFile(file);
+                        setUploadedFile(null);
+                        setRunResult(null);
+                        setSteps([]);
+                        setApprovalPrompt(null);
+                      }}
+                    />
+                  )}
 
                   <InvoiceConfiguration
                     invoices={invoices}
@@ -807,7 +836,12 @@ export function App() {
       <AuthModal
         open={authModalOpen}
         authUser={authUser}
-        onClose={() => setAuthModalOpen(false)}
+        setupMode={orgSetupPrompt}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setOrgSetupPrompt(false);
+        }}
+        onRenameOrg={handleRenameOrg}
         onSwitchToDemo={async () => {
           await handleEnterDemo();
           await fetchData();

@@ -115,6 +115,10 @@ class UpdateAvatarRequest(BaseModel):
     avatar_url: Optional[str] = None
 
 
+class UpdateOrganizationRequest(BaseModel):
+    organization_name: str
+
+
 _RUN_LOCK = threading.Lock()
 _RUNS: Dict[str, Dict[str, Any]] = {}
 _BATCH_LOCK = threading.Lock()
@@ -177,11 +181,18 @@ def _query_table(table_name: str, order_by: str = "id DESC", org_id: int = 1) ->
         conn.close()
 
 
-def _safe_invoice_path(filename: str) -> Path:
+def _org_invoice_dir(org_id: int) -> Path:
+    if int(org_id) == 1:
+        return INVOICE_DIR
+    return (INVOICE_DIR / f"org_{int(org_id)}").resolve()
+
+
+def _safe_invoice_path(filename: str, org_id: int = 1) -> Path:
+    org_dir = _org_invoice_dir(org_id)
     safe_name = os.path.basename(filename)
-    candidate = (INVOICE_DIR / safe_name).resolve()
+    candidate = (org_dir / safe_name).resolve()
     try:
-        candidate.relative_to(INVOICE_DIR)
+        candidate.relative_to(org_dir)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid invoice path")
     return candidate
@@ -255,6 +266,42 @@ def update_avatar(req: UpdateAvatarRequest, request: Request) -> Dict[str, Any]:
         "ok": True,
         "avatar_url": avatar or ("/profile-avatar.png" if ctx.get("mode") == "demo" else None),
     }
+
+
+@app.post("/api/auth/organization")
+def update_organization(
+    req: UpdateOrganizationRequest, request: Request, response: FastAPIResponse
+) -> Dict[str, Any]:
+    ctx = _get_auth_context(request)
+    if not ctx.get("authenticated") or not ctx.get("org_id"):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    if ctx.get("mode") == "demo" or int(ctx["org_id"]) == 1:
+        raise HTTPException(status_code=403, detail="Demo workspace name cannot be modified.")
+
+    org_name = req.organization_name.strip()
+    if not org_name:
+        raise HTTPException(status_code=400, detail="Organization name cannot be empty.")
+    if len(org_name) > 100:
+        raise HTTPException(status_code=400, detail="Organization name must be 100 characters or fewer.")
+
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        conn.execute("UPDATE organizations SET name = ? WHERE id = ?", (org_name, int(ctx["org_id"])))
+        conn.commit()
+    finally:
+        conn.close()
+
+    claims = {
+        "user_id": ctx.get("user_id"),
+        "email": ctx.get("email"),
+        "name": ctx.get("name"),
+        "org_id": int(ctx["org_id"]),
+        "org_name": org_name,
+        "mode": ctx.get("mode", "jwt"),
+        "picture": ctx.get("picture"),
+    }
+    _issue_auth_cookie(response, claims)
+    return {"ok": True, "org_name": org_name, "workspace": org_name}
 
 
 @app.post("/api/auth/signup")
@@ -366,12 +413,14 @@ def login_google(req: GoogleAuthRequest, response: FastAPIResponse) -> Dict[str,
             (email,),
         ).fetchone()
         if row:
+            is_new_user = False
             user_id, org_id, org_name = row["id"], row["org_id"], row["org_name"]
             avatar_url = row["avatar_url"] or google_picture
             if not row["avatar_url"] and google_picture:
                 conn.execute("UPDATE users SET avatar_url = ? WHERE id = ?", (google_picture, user_id))
                 conn.commit()
         else:
+            is_new_user = True
             org_name = (req.organization_name or f"{name}'s Workspace").strip()
             import re as _re
             base_slug = _re.sub(r"[^a-z0-9]+", "-", org_name.lower()).strip("-") or "org"
@@ -406,6 +455,7 @@ def login_google(req: GoogleAuthRequest, response: FastAPIResponse) -> Dict[str,
         "workspace": org_name,
         "user": name,
         "avatar_url": avatar_url,
+        "is_new_user": is_new_user,
     }
 
 
@@ -447,10 +497,12 @@ IMAGE_MEDIA_TYPES = {
 
 
 @app.get("/api/invoices")
-def list_invoices() -> Dict[str, Any]:
-    INVOICE_DIR.mkdir(parents=True, exist_ok=True)
+def list_invoices(request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
+    org_dir = _org_invoice_dir(org_id)
+    org_dir.mkdir(parents=True, exist_ok=True)
     items = []
-    for entry in sorted(INVOICE_DIR.iterdir()):
+    for entry in sorted(org_dir.iterdir()):
         if entry.is_file() and entry.suffix.lower() in ALLOWED_EXTENSIONS:
             items.append({
                 "filename": entry.name,
@@ -461,8 +513,9 @@ def list_invoices() -> Dict[str, Any]:
 
 
 @app.get("/api/invoices/file/{filename}")
-def get_invoice_file(filename: str):
-    path = _safe_invoice_path(filename)
+def get_invoice_file(filename: str, request: Request):
+    org_id = _get_auth_context(request)["org_id"]
+    path = _safe_invoice_path(filename, org_id)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Invoice file not found")
     suffix = path.suffix.lower()
@@ -480,8 +533,9 @@ def get_invoice_file(filename: str):
 
 
 @app.get("/api/invoices/thumbnail/{filename}")
-def get_invoice_thumbnail(filename: str):
-    path = _safe_invoice_path(filename)
+def get_invoice_thumbnail(filename: str, request: Request):
+    org_id = _get_auth_context(request)["org_id"]
+    path = _safe_invoice_path(filename, org_id)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Invoice file not found")
     suffix = path.suffix.lower()
@@ -513,7 +567,8 @@ def get_invoice_thumbnail(filename: str):
 
 
 @app.post("/api/invoices/upload")
-async def upload_invoice(file: UploadFile = File(...)) -> Dict[str, Any]:
+async def upload_invoice(request: Request, file: UploadFile = File(...)) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
     safe_name = os.path.basename(file.filename)
@@ -522,19 +577,24 @@ async def upload_invoice(file: UploadFile = File(...)) -> Dict[str, Any]:
             status_code=400,
             detail="Only .pdf, .png, .jpg, .jpeg, .webp, and .json invoices are supported",
         )
-    dest = _safe_invoice_path(safe_name)
-    INVOICE_DIR.mkdir(parents=True, exist_ok=True)
+    org_dir = _org_invoice_dir(org_id)
+    org_dir.mkdir(parents=True, exist_ok=True)
+    dest = _safe_invoice_path(safe_name, org_id)
     content = await file.read()
     dest.write_bytes(content)
     return {"filename": safe_name, "size_bytes": len(content)}
 
 
 @app.post("/api/invoices/upload-batch")
-async def upload_invoices_batch(files: List[UploadFile] = File(...)) -> Dict[str, Any]:
+async def upload_invoices_batch(
+    request: Request, files: List[UploadFile] = File(...)
+) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
     if not files:
         raise HTTPException(status_code=400, detail="No files provided")
     uploaded: List[Dict[str, Any]] = []
-    INVOICE_DIR.mkdir(parents=True, exist_ok=True)
+    org_dir = _org_invoice_dir(org_id)
+    org_dir.mkdir(parents=True, exist_ok=True)
     for file in files:
         if not file.filename:
             continue
@@ -544,7 +604,7 @@ async def upload_invoices_batch(files: List[UploadFile] = File(...)) -> Dict[str
                 status_code=400,
                 detail=f"Unsupported file '{safe_name}'. Only .pdf, .png, .jpg, .jpeg, .webp, and .json are supported.",
             )
-        dest = _safe_invoice_path(safe_name)
+        dest = _safe_invoice_path(safe_name, org_id)
         content = await file.read()
         dest.write_bytes(content)
         uploaded.append({"filename": safe_name, "size_bytes": len(content)})
@@ -1153,7 +1213,7 @@ def start_batch(req: StartBatchRequest, request: Request) -> Dict[str, Any]:
     clean_names: List[str] = []
     for name in req.filenames:
         safe = os.path.basename(name)
-        path = _safe_invoice_path(safe)
+        path = _safe_invoice_path(safe, org_id)
         if not path.is_file():
             raise HTTPException(status_code=404, detail=f"Invoice '{safe}' not found.")
         clean_names.append(safe)

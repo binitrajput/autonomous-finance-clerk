@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from typing import Dict, Any, List, Optional
 import config
+from tools.database import get_current_org_id
 
 try:
     import litellm
@@ -150,10 +151,10 @@ def _parse_text_invoice(
     """Parse extracted text (from PDF or OCR) into normalized invoice fields."""
     labels = {
         "invoice_number": r"(?:invoice\s*(?:number|no\.?|#)|invoice\s*id)\s*[:#-]\s*([^\n]+)",
-        "vendor_name": r"(?:^|\n)\s*(?:vendor|wendor|supplier|bill\s*from|remit\s*to)\s*[:#-]\s*([^\n]+)",
+        "vendor_name": r"(?:^|\n)\s*(?:vendor|wendor|supplier|bill\s*from|remit\s*to|payable\s*to)\s*[:#-]\s*([^\n]+)",
         "invoice_date": r"invoice\s*date\s*[:#-]\s*([^\n]+)",
         "due_date": r"due\s*date\s*[:#-]\s*([^\n]+)",
-        "po_number": r"\b(?:purchase\s*order|po)\s*(?:number|no\.?|#)\s*[:#-]\s*([^\n]+)",
+        "po_number": r"\b(?:purchase\s*order|po)\s*(?:number|no\.?|#)?\s*[:#-]\s*([^\n]+)",
         "currency": r"currency\s*[:#-]\s*([A-Z]{3})\b",
     }
     extracted: Dict[str, Any] = {}
@@ -166,10 +167,16 @@ def _parse_text_invoice(
             extracted[key] = val
 
     amount_match = re.search(
-        r"(?:^|\n)\s*(?:total\s*(?:due|amount)?|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:USD\s*)?\$?\s*([\d,]+(?:\.\d{2})?)",
+        r"\b(?:total\s*(?:due|amount)|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:USD\s*)?\$\s*([\d,]+(?:\.\d{2})?)",
         text,
         flags=re.IGNORECASE,
     )
+    if not amount_match:
+        amount_match = re.search(
+            r"(?:^|\n)\s*(?:total\s*(?:due|amount)?|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:USD\s*)?\$?\s*([\d,]+(?:\.\d{2})?)",
+            text,
+            flags=re.IGNORECASE,
+        )
     if amount_match:
         extracted["total_amount"] = float(amount_match.group(1).replace(",", ""))
 
@@ -343,7 +350,9 @@ def read_invoice(file_path: str) -> Dict[str, Any]:
     Returns:
         Dict containing parsed invoice fields or error details if malformed.
     """
-    invoice_root = Path(config.INVOICE_DIR).resolve()
+    base_root = Path(config.INVOICE_DIR).resolve()
+    org_id = get_current_org_id()
+    invoice_root = base_root if org_id == 1 else (base_root / f"org_{org_id}").resolve()
     requested_path = Path(file_path)
     try:
         candidate = requested_path if requested_path.is_absolute() else invoice_root / requested_path
