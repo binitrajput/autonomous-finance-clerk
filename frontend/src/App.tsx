@@ -559,7 +559,8 @@ export function App() {
       />
 
       <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-        {activeTab === 'live' && (
+        <div key={activeTab} className="tab-enter">
+          {activeTab === 'live' && (
           <div
             ref={splitContainerRef}
             className={`flex flex-col gap-6 lg:flex-row lg:items-stretch lg:gap-0 ${
@@ -777,6 +778,7 @@ export function App() {
             onShowToast={showToast}
           />
         )}
+        </div>
       </main>
 
       <SettingsModal
