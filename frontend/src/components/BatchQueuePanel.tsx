@@ -616,11 +616,11 @@ export function BatchQueuePanel({
             role="dialog"
             aria-modal="true"
             aria-label={`Preview ${previewFile}`}
-            className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+            className="backdrop-fade-in fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
             onClick={() => setPreviewFile(null)}
           >
             <div
-              className="flex h-full w-full max-w-2xl flex-col border-l border-[#E2E8F0] bg-white shadow-2xl"
+              className="drawer-slide-in flex h-full w-full max-w-2xl flex-col border-l border-[#E2E8F0] bg-white shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5">

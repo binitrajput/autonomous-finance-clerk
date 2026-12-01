@@ -401,11 +401,11 @@ export function RunHistory({
             role="dialog"
             aria-modal="true"
             aria-labelledby="run-drawer-title"
-            className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+            className="backdrop-fade-in fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
             onClick={() => setSelectedRun(null)}
           >
             <div
-              className={`flex h-full w-full flex-col border-l border-[#E2E8F0] bg-white shadow-2xl transition-all duration-200 ${
+              className={`drawer-slide-in flex h-full w-full flex-col border-l border-[#E2E8F0] bg-white shadow-2xl transition-all duration-200 ${
                 showPdf && fileUrl ? 'max-w-6xl' : 'max-w-2xl'
               }`}
               onClick={(e) => e.stopPropagation()}

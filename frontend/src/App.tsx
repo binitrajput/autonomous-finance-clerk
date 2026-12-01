@@ -42,6 +42,15 @@ export function App() {
     }
   });
   const [activeTab, setActiveTab] = useState<TabId>('live');
+  const [tabDirection, setTabDirection] = useState<'left' | 'right'>('right');
+  const TAB_ORDER: TabId[] = ['live', 'batch', 'history', 'erp'];
+  const handleTabChange = (nextTab: TabId) => {
+    if (nextTab === activeTab) return;
+    const prevIdx = TAB_ORDER.indexOf(activeTab);
+    const nextIdx = TAB_ORDER.indexOf(nextTab);
+    setTabDirection(nextIdx >= prevIdx ? 'right' : 'left');
+    setActiveTab(nextTab);
+  };
   const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(true);
   const [leftWidthPct, setLeftWidthPct] = useState<number>(() => {
     try {
@@ -547,7 +556,7 @@ export function App() {
     <div className="min-h-screen bg-[#F8FAFC] text-[#172033]">
       <AppHeader
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={handleTabChange}
         onSelectErpSection={setErpSection}
         runCount={runs.length}
         userName={authUser?.name}
@@ -558,8 +567,11 @@ export function App() {
         onSignOut={handleSignOut}
       />
 
-      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-        <div key={activeTab} className="tab-enter">
+      <main className="mx-auto min-h-[calc(100vh-84px)] max-w-[1440px] px-4 py-6 sm:px-6">
+        <div
+          key={activeTab}
+          className={tabDirection === 'right' ? 'tab-enter-right' : 'tab-enter-left'}
+        >
           {activeTab === 'live' && (
           <div
             ref={splitContainerRef}
