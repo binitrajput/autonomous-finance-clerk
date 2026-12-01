@@ -154,14 +154,15 @@ def _parse_text_invoice(
         "vendor_name": r"(?:^|\n)\s*(?:vendor|wendor|supplier|bill\s*from|remit\s*to|payable\s*to)\s*[:#-]\s*([^\n]+)",
         "invoice_date": r"invoice\s*date\s*[:#-]\s*([^\n]+)",
         "due_date": r"due\s*date\s*[:#-]\s*([^\n]+)",
-        "po_number": r"\b(?:purchase\s*order|po)\s*(?:number|no\.?|#)?\s*[:#-]\s*([^\n]+)",
+        "po_number": r"(?:\b(?:purchase\s*order|po)\s*(?:number|no\.?|#)\s*[:#-]\s*|\b(?:purchase\s*order|po)\s*[:#]\s*)\[?([A-Z0-9][A-Z0-9._/-]{2,})\]?|\b(PO-[A-Z0-9][A-Z0-9-]{2,})\b",
         "currency": r"currency\s*[:#-]\s*([A-Z]{3})\b",
     }
     extracted: Dict[str, Any] = {}
     for key, pattern in labels.items():
         match = re.search(pattern, text, flags=re.IGNORECASE)
         if match:
-            val = match.group(1).strip().strip("$")
+            raw_val = next((g for g in match.groups() if g), "")
+            val = raw_val.strip().strip("$")
             if val.startswith("[") and val.endswith("]") and len(val) > 2:
                 val = val[1:-1].strip()
             extracted[key] = val

@@ -708,6 +708,14 @@ def _execute_run_worker(run_id: str, req: StartRunRequest, org_id: int = 1) -> N
         org_id=org_id,
     )
 
+    if result.get("success") and decision == "Approved & Posted":
+        insert_step = next(
+            (s for s in result.get("steps", []) if s.get("tool") == "insert_ledger_entry" and s.get("status") == "success"),
+            None,
+        )
+        lid = (insert_step or {}).get("result", {}).get("ledger_entry_id") or (insert_step or {}).get("result", {}).get("id")
+        _sync_batch_items_on_approval(org_id, invoice_data.get("invoice_number"), lid)
+
     final_payload = {
         "run_id": run_id,
         "success": result.get("success", False),
@@ -944,6 +952,35 @@ async def transcribe_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}")
+
+
+def _sync_batch_items_on_approval(
+    org_id: int, invoice_number: Optional[str], ledger_entry_id: Optional[int]
+) -> None:
+    """Mark any matching WAITING_FOR_APPROVAL batch items as COMPLETED when approved in Live Run."""
+    inv_norm = (invoice_number or "").strip().upper()
+    if not inv_norm:
+        return
+    with _BATCH_LOCK:
+        for batch in _BATCHES.values():
+            if int(batch.get("org_id", 1)) != int(org_id):
+                continue
+            changed = False
+            for item in batch.get("items", []):
+                item_inv = (item.get("invoice_number") or "").strip().upper()
+                if item.get("status") == "WAITING_FOR_APPROVAL" and item_inv == inv_norm:
+                    item["status"] = "COMPLETED"
+                    item["decision"] = "Approved & Posted"
+                    item["reason"] = "Approved and posted to ledger via Live Run."
+                    if ledger_entry_id is not None:
+                        item["ledger_entry_id"] = ledger_entry_id
+                    changed = True
+            if changed:
+                batch["completed"] = all(
+                    i.get("status") not in {"QUEUED", "PROCESSING", "WAITING_FOR_APPROVAL"}
+                    for i in batch.get("items", [])
+                )
+                _save_batch_db(batch)
 
 
 def _record_process_run(
