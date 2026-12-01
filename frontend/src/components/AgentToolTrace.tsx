@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Terminal,
 } from 'lucide-react';
 import type { RunCompletedPayload, RunStep } from '../types';
 import { TOOL_META } from '../utils/format';
@@ -28,10 +27,12 @@ export function AgentToolTrace({
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Terminal className="h-4 w-4 text-[#64748B]" />
-          <h2 className="text-sm font-semibold text-[#172033]">
-            Agent Tool Trace ({steps.length})
-          </h2>
+          <h2 className="text-sm font-semibold text-[#172033]">Agent Tool Trace</h2>
+          {steps.length > 0 && (
+            <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-[#64748B]">
+              {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+            </span>
+          )}
         </div>
         {runResult?.reasoning && (
           <span className="rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-[#64748B]">
