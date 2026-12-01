@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   ArrowRight,
   Building2,
   Info,
@@ -192,9 +191,11 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
 
       <div className="mx-auto w-full max-w-[450px]">
         <div className="mb-5 flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#111827] text-white shadow-sm">
-            <Activity className="h-6 w-6 text-white" />
-          </div>
+          <img
+            src="/zamp-logo.jpg"
+            alt="Zamp"
+            className="h-12 w-auto rounded-xl object-cover shadow-sm"
+          />
           <h1 className="mt-3 text-xl font-semibold tracking-tight text-[#172033]">
             Autonomous Finance Clerk
           </h1>
