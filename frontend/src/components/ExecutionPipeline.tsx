@@ -20,17 +20,17 @@ interface StageDef {
 const STAGES: StageDef[] = [
   {
     id: 'ingest',
-    label: 'Ingest & Extract',
+    label: 'Extract Invoice',
     tools: ['search_invoices', 'read_invoice'],
   },
   {
     id: 'validate',
-    label: 'Vendor & PO Check',
+    label: 'Verify Vendor & PO',
     tools: ['check_duplicate', 'query_database'],
   },
   {
     id: 'approval',
-    label: 'Approval Gate',
+    label: 'Approval Check',
     tools: ['request_user_approval'],
   },
   {
