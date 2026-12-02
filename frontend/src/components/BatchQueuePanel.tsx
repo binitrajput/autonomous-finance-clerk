@@ -123,6 +123,8 @@ function statusBadge(status: string) {
   }
 }
 
+let cachedBatches: BatchRecord[] = [];
+
 export function BatchQueuePanel({
   invoices,
   threshold,
@@ -147,7 +149,10 @@ export function BatchQueuePanel({
       return true;
     });
   }, [invoices, invoiceSearch, typeFilter]);
-  const [batches, setBatches] = useState<BatchRecord[]>([]);
+  const [batches, setBatches] = useState<BatchRecord[]>(() => cachedBatches);
+  useEffect(() => {
+    cachedBatches = batches;
+  }, [batches]);
   const [starting, setStarting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [decidingId, setDecidingId] = useState<string | null>(null);

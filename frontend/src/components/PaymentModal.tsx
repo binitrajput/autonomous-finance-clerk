@@ -75,9 +75,15 @@ export function PaymentModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="payment-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      className="backdrop-fade-in fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
+      onClick={() => {
+        if (!paying) onCancel();
+      }}
     >
-      <div className="w-full max-w-md rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
+      <div
+        className="modal-pop-in w-full max-w-md rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         {paymentSuccess ? (
           <>
             <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] pb-3">
@@ -230,7 +236,10 @@ export function PaymentModal({
               )}
 
               {payMethod === 'razorpay' ? (
-                <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[11px] text-[#172033]">
+                <div
+                  key="razorpay-panel"
+                  className="panel-fade-in mt-3 flex items-start gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[11px] text-[#172033]"
+                >
                   <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A]" />
                   <span>
                     <strong>Razorpay Gateway (Test Mode):</strong> Creates a live order via{' '}
@@ -240,7 +249,10 @@ export function PaymentModal({
                   </span>
                 </div>
               ) : (
-                <div className="mt-3 space-y-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                <div
+                  key="upi-panel"
+                  className="panel-fade-in mt-3 space-y-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5"
+                >
                   <div className="grid grid-cols-3 gap-2">
                     <div className="col-span-2">
                       <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[#64748B]">
