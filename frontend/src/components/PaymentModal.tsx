@@ -158,7 +158,7 @@ export function PaymentModal({
                       Authorize Vendor Disbursement
                     </h2>
                     <p className="text-[11px] text-[#64748B]">
-                      Simulated ACH / Wire Settlement
+                      Vendor Payment Settlement
                     </p>
                   </div>
                 </div>
@@ -194,15 +194,6 @@ export function PaymentModal({
                     {formatCurrency(target.amount, target.currency || 'USD')}
                   </span>
                 </div>
-                {(target.bankName || target.bankAccount || target.ifsc) && (
-                  <div className="border-t border-[#E2E8F0] pt-2 text-[11px] text-[#475569]">
-                    <span className="font-medium text-[#172033]">
-                      {target.bankName || 'Verified Bank'}
-                    </span>
-                    {target.bankAccount && <span className="ml-1.5 font-mono">A/C {target.bankAccount}</span>}
-                    {target.ifsc && <span className="ml-1.5 font-mono">· {target.ifsc}</span>}
-                  </div>
-                )}
               </div>
 
               {/* Settlement Method Switcher */}
@@ -242,10 +233,8 @@ export function PaymentModal({
                 >
                   <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A]" />
                   <span>
-                    <strong>Razorpay Gateway (Test Mode):</strong> Creates a live order via{' '}
-                    <code>/v1/orders</code>, opens Razorpay Checkout, and verifies the{' '}
-                    <strong>HMAC-SHA256</strong> signature before atomically marking the ledger{' '}
-                    <strong>paid</strong>.
+                    <strong>Razorpay Checkout (Test Mode):</strong> Opens Razorpay and marks the
+                    ledger <strong>paid</strong> after verification.
                   </span>
                 </div>
               ) : (
