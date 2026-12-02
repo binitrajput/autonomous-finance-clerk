@@ -95,6 +95,9 @@ def _translate_sql_for_pg(sql: str) -> tuple[str, bool]:
     """Translate common SQLite SQL idioms into PostgreSQL equivalents. Returns (sql, is_insert)."""
     s = sql.strip()
 
+    if re.match(r"^BEGIN\s+(IMMEDIATE|EXCLUSIVE)\s*;?$", s, flags=re.IGNORECASE):
+        return "BEGIN", False
+
     # PRAGMA table_info(table_name) -> mimic sqlite3 columns (cid, name, type, notnull, dflt_value, pk)
     pragma_m = re.match(r"^PRAGMA\s+table_info\(\s*([a-zA-Z0-9_]+)\s*\)\s*;?$", s, flags=re.IGNORECASE)
     if pragma_m:
