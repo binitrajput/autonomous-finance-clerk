@@ -598,7 +598,7 @@ export function BatchQueuePanel({
                     batch.counts.queued === 0 &&
                     batch.counts.processing === 0 && (
                       <span className="font-medium text-[#172033]">
-                        · {batch.elapsed_seconds}s (vs ~{batch.counts.total * 5}m manual)
+                        · {batch.elapsed_seconds}s (vs ~{batch.counts.total * 10}m manual)
                       </span>
                     )}
                   {(showBatchTokens || showTokenUsage) && showBatchTokens && batch.token_usage && (

@@ -880,7 +880,7 @@ Authenticated users (via `LoginView.tsx`, supporting 1-Click Demo Workspace, Ema
    - Enables multi-file upload, filename/type (`ALL`, `PDF`, `JSON`) filtering, and non-blocking queueing.
    - Polls `/api/batches` every `1200ms` only while `!b.completed`, displaying per-item live timers (`500ms` tick), status badges (`QUEUED`, `PROCESSING`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `REVIEW_REQUIRED`, `DUPLICATE_BLOCKED`, etc.), optional per-item and batch-aggregate token counters, individual `Approve`/`Reject` actions, bulk `Approve All Pending`, and a `createPortal`-mounted slide-over PDF/image preview drawer.
 3. **Run History Workspace (`RunHistory.tsx`, 659 lines):**
-   - Aggregates five KPI cards: *Total Runs*, *Approved & Posted*, *Held / Blocked*, *Approved Volume*, and *Time Saved* (benchmarked against a `~5m` manual processing baseline per invoice vs. recorded `duration_sec`).
+   - Aggregates five KPI cards: *Total Runs*, *Approved & Posted*, *Held / Blocked*, *Approved Volume*, and *Time Saved* (benchmarked against a `~10m` manual processing baseline per invoice vs. recorded `duration_sec`).
    - Provides status filtering, sorting by amount/date, RFC-4180 CSV export (`downloadCsv`), inline `Pay Now` buttons for unpaid posted entries, and a split-view slide-over Audit Report + Invoice Preview drawer rendered by `AuditReportView.tsx`.
 4. **ERP Explorer Workspace (`ErpExplorer.tsx`, 494 lines):**
    - Exposes four searchable, CSV-exportable ERP views (`Purchase Orders`, `AP Ledger`, `Vendors`, `Approval Trail`) scoped to the active tenant, plus self-serve forms to add vendors (with bank/IFSC/UPI metadata), toggle vendor status (`active` <-> `suspended`), create purchase orders, and initiate payouts.

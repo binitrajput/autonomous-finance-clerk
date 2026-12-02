@@ -129,7 +129,7 @@ export function RunHistory({
         ? timed.reduce((acc, r) => acc + (r.duration_sec || 0), 0) / timed.length
         : null;
     const totalAgentSec = timed.reduce((acc, r) => acc + (r.duration_sec || 0), 0);
-    const savedMinutes = Math.max(0, Math.round(total * 5 - totalAgentSec / 60));
+    const savedMinutes = Math.max(0, Math.round(total * 10 - totalAgentSec / 60));
     const savedLabel =
       savedMinutes >= 60
         ? `${(savedMinutes / 60).toFixed(1)}h`
@@ -208,8 +208,8 @@ export function RunHistory({
           </p>
           <p className="mt-0.5 text-[11px] text-[#64748B]">
             {kpis.avgSec != null
-              ? `Avg ${kpis.avgSec.toFixed(1)}s vs ~5m manual`
-              : 'vs ~5m manual / invoice'}
+              ? `Avg ${kpis.avgSec.toFixed(1)}s vs ~10m manual`
+              : 'vs ~10m manual / invoice'}
           </p>
         </div>
       </div>
