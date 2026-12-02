@@ -603,8 +603,13 @@ export function App() {
               setPaymentError(vData.detail || 'Razorpay signature verification failed.');
               return;
             }
+            const paidRef = vData.payment_reference || resp.razorpay_payment_id;
+            setPaidRefs((prev) => ({
+              ...prev,
+              [paymentTarget.ledgerId]: paidRef,
+            }));
             setPaymentSuccess({
-              paymentReference: vData.payment_reference || resp.razorpay_payment_id,
+              paymentReference: paidRef,
               invoiceNumber: paymentTarget.invoiceNumber,
               vendorName: paymentTarget.vendorName,
               amount: paymentTarget.amount,
