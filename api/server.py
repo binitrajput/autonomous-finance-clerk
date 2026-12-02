@@ -1395,11 +1395,12 @@ def _load_batches_db() -> None:
     conn = get_connection(config.DB_PATH)
     try:
         rows = conn.execute(
-            "SELECT batch_id, payload_json FROM batch_runs ORDER BY rowid ASC"
+            "SELECT batch_id, payload_json FROM batch_runs ORDER BY created_at ASC"
         ).fetchall()
-        for batch_id, payload_json in rows:
+        for row in rows:
+            batch_id = row["batch_id"]
             if batch_id not in _BATCHES:
-                _BATCHES[batch_id] = json.loads(payload_json)
+                _BATCHES[batch_id] = json.loads(row["payload_json"])
     finally:
         conn.close()
 
