@@ -44,7 +44,7 @@ from tools.supabase_storage import (
     list_org_invoices,
     upload_org_invoice,
 )
-from tools.approval import request_user_approval, set_approval_callback
+from tools.approval import record_approval_decision, request_user_approval, set_approval_callback
 from tools.database import set_current_org_id
 from tools.ledger import insert_ledger_entry
 
@@ -144,6 +144,7 @@ _RUN_LOCK = threading.Lock()
 _RUNS: Dict[str, Dict[str, Any]] = {}
 _BATCH_LOCK = threading.Lock()
 _BATCHES: Dict[str, Dict[str, Any]] = {}
+_BATCHES_LOADED = False
 
 
 def _get_auth_context(request: Request) -> Dict[str, Any]:
@@ -1052,9 +1053,11 @@ def create_purchase_order(req: CreatePORequest, request: Request) -> Dict[str, A
 
 @app.post("/api/erp/reset")
 def reset_erp() -> Dict[str, Any]:
+    global _BATCHES_LOADED
     reset_database()
     with _BATCH_LOCK:
         _BATCHES.clear()
+        _BATCHES_LOADED = True
         conn = get_connection(config.DB_PATH)
         try:
             conn.execute("DELETE FROM batch_runs")
@@ -1123,6 +1126,7 @@ def _sync_batch_items_on_approval(
     inv_norm = (invoice_number or "").strip().upper()
     if not inv_norm:
         return
+    snapshots: List[Dict[str, Any]] = []
     with _BATCH_LOCK:
         for batch in _BATCHES.values():
             if int(batch.get("org_id", 1)) != int(org_id):
@@ -1142,7 +1146,9 @@ def _sync_batch_items_on_approval(
                     i.get("status") not in {"QUEUED", "PROCESSING", "WAITING_FOR_APPROVAL"}
                     for i in batch.get("items", [])
                 )
-                _save_batch_db(batch)
+                snapshots.append(_make_batch_snapshot(batch))
+    for snap in snapshots:
+        _save_batch_snapshot(snap)
 
 
 def _ensure_duration_column() -> None:
@@ -1302,7 +1308,8 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1
                     "file_path": invoice_data.get("file_path"),
                     "question": parked_approval["question"],
                 }
-                _save_batch_db(_BATCHES[batch_id])
+                snap = _make_batch_snapshot(_BATCHES[batch_id])
+            _save_batch_snapshot(snap)
             continue
 
         decision = _derive_decision(result)
@@ -1339,12 +1346,14 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1
             item["ledger_entry_id"] = result.get("facts", {}).get("ledger_entry_id")
             item["token_usage"] = item_tokens
             item["duration_sec"] = round(time.time() - item_started_ts, 1)
-            _save_batch_db(_BATCHES[batch_id])
+            snap = _make_batch_snapshot(_BATCHES[batch_id])
+        _save_batch_snapshot(snap)
 
     with _BATCH_LOCK:
         _BATCHES[batch_id]["completed"] = True
         _BATCHES[batch_id]["elapsed_seconds"] = round(time.time() - batch_started_ts, 1)
-        _save_batch_db(_BATCHES[batch_id])
+        snap = _make_batch_snapshot(_BATCHES[batch_id])
+    _save_batch_snapshot(snap)
 
 
 def _ensure_batch_table() -> None:
@@ -1367,7 +1376,16 @@ def _ensure_batch_table() -> None:
         conn.close()
 
 
-def _save_batch_db(batch: Dict[str, Any]) -> None:
+def _make_batch_snapshot(batch: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "batch_id": batch["batch_id"],
+        "created_at": batch["created_at"],
+        "completed": 1 if batch.get("completed") else 0,
+        "payload_json": json.dumps(batch),
+    }
+
+
+def _save_batch_snapshot(snapshot: Dict[str, Any]) -> None:
     _ensure_batch_table()
     conn = get_connection(config.DB_PATH)
     try:
@@ -1379,10 +1397,10 @@ def _save_batch_db(batch: Dict[str, Any]) -> None:
                  payload_json = excluded.payload_json,
                  updated_at = CURRENT_TIMESTAMP""",
             (
-                batch["batch_id"],
-                batch["created_at"],
-                1 if batch.get("completed") else 0,
-                json.dumps(batch),
+                snapshot["batch_id"],
+                snapshot["created_at"],
+                snapshot["completed"],
+                snapshot["payload_json"],
             ),
         )
         conn.commit()
@@ -1390,7 +1408,14 @@ def _save_batch_db(batch: Dict[str, Any]) -> None:
         conn.close()
 
 
+def _save_batch_db(batch: Dict[str, Any]) -> None:
+    _save_batch_snapshot(_make_batch_snapshot(batch))
+
+
 def _load_batches_db() -> None:
+    global _BATCHES_LOADED
+    if _BATCHES_LOADED:
+        return
     _ensure_batch_table()
     conn = get_connection(config.DB_PATH)
     try:
@@ -1401,8 +1426,20 @@ def _load_batches_db() -> None:
             batch_id = row["batch_id"]
             if batch_id not in _BATCHES:
                 _BATCHES[batch_id] = json.loads(row["payload_json"])
+        _BATCHES_LOADED = True
     finally:
         conn.close()
+
+
+def _warm_batches_cache() -> None:
+    try:
+        with _BATCH_LOCK:
+            _load_batches_db()
+    except Exception:
+        pass
+
+
+threading.Thread(target=_warm_batches_cache, daemon=True).start()
 
 
 def _serialize_batch(batch: Dict[str, Any]) -> Dict[str, Any]:
@@ -1478,7 +1515,9 @@ def start_batch(req: StartBatchRequest, request: Request) -> Dict[str, Any]:
             "completed": False,
             "items": items,
         }
-        _save_batch_db(_BATCHES[batch_id])
+        snap = _make_batch_snapshot(_BATCHES[batch_id])
+        serialized = _serialize_batch(_BATCHES[batch_id])
+    _save_batch_snapshot(snap)
 
     thread = threading.Thread(
         target=_execute_batch_worker,
@@ -1486,7 +1525,7 @@ def start_batch(req: StartBatchRequest, request: Request) -> Dict[str, Any]:
         daemon=True,
     )
     thread.start()
-    return _serialize_batch(_BATCHES[batch_id])
+    return serialized
 
 
 @app.get("/api/batches")
@@ -1513,16 +1552,17 @@ def get_batch(batch_id: str, request: Request) -> Dict[str, Any]:
         return _serialize_batch(batch)
 
 
-def _decide_batch_item_locked(batch_id: str, item: Dict[str, Any], approved: bool, org_id: int = 1) -> None:
-    """Resolve a parked WAITING_FOR_APPROVAL item (Phase 2: Ledger Insert + Verification)."""
+def _resolve_batch_item_decision(
+    batch_id: str,
+    filename: str,
+    payload: Dict[str, Any],
+    approved: bool,
+    org_id: int = 1,
+) -> Dict[str, Any]:
+    """Resolve a parked WAITING_FOR_APPROVAL item without holding _RUN_LOCK or _BATCH_LOCK."""
     set_current_org_id(org_id)
-    payload = item.get("pending_payload") or {}
-    filename = item["filename"]
     if not approved:
-        item["status"] = "APPROVAL_REJECTED"
-        item["decision"] = "Approval Declined"
-        item["reason"] = "User denied approval for invoice processing."
-        item["pending_payload"] = None
+        reason = "User denied approval for invoice processing."
         _record_process_run(
             task=f"[Batch {batch_id}] Process {filename}",
             invoice_number=payload.get("invoice_number"),
@@ -1530,93 +1570,89 @@ def _decide_batch_item_locked(batch_id: str, item: Dict[str, Any], approved: boo
             amount=payload.get("amount"),
             status="APPROVAL_REJECTED",
             decision="Approval Declined",
-            reason=item["reason"],
+            reason=reason,
             report=None,
             org_id=org_id,
         )
-        return
+        return {
+            "status": "APPROVAL_REJECTED",
+            "decision": "Approval Declined",
+            "reason": reason,
+        }
 
     vendor_id = payload.get("vendor_id")
     if vendor_id is None:
-        item["status"] = "REVIEW_REQUIRED"
-        item["decision"] = "Held for AP Review"
-        item["reason"] = f"Vendor '{payload.get('vendor_name')}' not found in ERP vendors table."
-        item["pending_payload"] = None
-        return
+        return {
+            "status": "REVIEW_REQUIRED",
+            "decision": "Held for AP Review",
+            "reason": f"Vendor '{payload.get('vendor_name')}' not found in ERP vendors table.",
+        }
 
-    with _RUN_LOCK:
-        set_approval_callback(lambda _q, _ctx: True)
-        try:
-            approval_res = request_user_approval(
-                question=payload.get("question")
-                or f"Approve invoice {payload['invoice_number']} for ${float(payload['amount']):,.2f}",
-                context={
-                    "vendor": payload.get("vendor_name"),
-                    "amount": float(payload["amount"]),
-                    "invoice": payload["invoice_number"],
-                },
-            )
-        finally:
-            set_approval_callback(None)
+    approved_ok = record_approval_decision(
+        context={
+            "vendor": payload.get("vendor_name"),
+            "amount": float(payload["amount"]),
+            "invoice": payload["invoice_number"],
+        },
+        approved=True,
+        decision_source="batch_ui",
+    )
+    if not approved_ok:
+        return {
+            "status": "APPROVAL_REJECTED",
+            "decision": "Approval Declined",
+            "reason": "Approval could not be recorded.",
+        }
 
-        if not approval_res.get("approved"):
-            item["status"] = "APPROVAL_REJECTED"
-            item["decision"] = "Approval Declined"
-            item["reason"] = "Approval could not be recorded."
-            item["pending_payload"] = None
-            return
-
-        ledger_res = insert_ledger_entry(
-            invoice_number=payload["invoice_number"],
-            vendor_id=vendor_id,
-            amount=float(payload["amount"]),
-            currency=payload.get("currency") or "USD",
-            due_date=payload.get("due_date"),
-            po_number=payload.get("po_number"),
-            notes=payload.get("notes"),
-            file_path=payload.get("file_path"),
-            user_approved=True,
+    ledger_res = insert_ledger_entry(
+        invoice_number=payload["invoice_number"],
+        vendor_id=vendor_id,
+        amount=float(payload["amount"]),
+        currency=payload.get("currency") or "USD",
+        due_date=payload.get("due_date"),
+        po_number=payload.get("po_number"),
+        notes=payload.get("notes"),
+        file_path=payload.get("file_path"),
+        user_approved=True,
+    )
+    if not ledger_res.get("success"):
+        reason = ledger_res.get("error", "Ledger validation failed.")
+        _record_process_run(
+            task=f"[Batch {batch_id}] Process {filename}",
+            invoice_number=payload.get("invoice_number"),
+            vendor_name=payload.get("vendor_name"),
+            amount=payload.get("amount"),
+            status="REVIEW_REQUIRED",
+            decision="Held for AP Review",
+            reason=reason,
+            report=None,
+            org_id=org_id,
         )
-        if not ledger_res.get("success"):
-            item["status"] = "REVIEW_REQUIRED"
-            item["decision"] = "Held for AP Review"
-            item["reason"] = ledger_res.get("error", "Ledger validation failed.")
-            item["pending_payload"] = None
-            _record_process_run(
-                task=f"[Batch {batch_id}] Process {filename}",
-                invoice_number=payload.get("invoice_number"),
-                vendor_name=payload.get("vendor_name"),
-                amount=payload.get("amount"),
-                status="REVIEW_REQUIRED",
-                decision="Held for AP Review",
-                reason=item["reason"],
-                report=None,
-            )
-            return
+        return {
+            "status": "REVIEW_REQUIRED",
+            "decision": "Held for AP Review",
+            "reason": reason,
+        }
 
-        entry_id = ledger_res.get("ledger_entry_id")
-        audit = OutcomeVerifier.audit_ledger_entry(
-            ledger_entry_id=entry_id,
-            expected={
-                "invoice_number": payload["invoice_number"],
-                "amount": float(payload["amount"]),
-            },
-        )
-        if not audit.get("verified"):
-            item["status"] = "FAILED"
-            item["decision"] = "Failed"
-            item["reason"] = audit.get("error", "Ledger verification failed.")
-            item["pending_payload"] = None
-            return
+    entry_id = ledger_res.get("ledger_entry_id")
+    audit = OutcomeVerifier.audit_ledger_entry(
+        ledger_entry_id=entry_id,
+        expected={
+            "invoice_number": payload["invoice_number"],
+            "amount": float(payload["amount"]),
+        },
+    )
+    if not audit.get("verified"):
+        return {
+            "status": "FAILED",
+            "decision": "Failed",
+            "reason": audit.get("error", "Ledger verification failed."),
+        }
 
-    item["status"] = "COMPLETED"
-    item["decision"] = "Approved & Posted"
-    item["ledger_entry_id"] = entry_id
-    item["reason"] = (
+    reason = (
         f"Approved by user and entered into ledger (#{entry_id}) for "
         f"${float(payload['amount']):,.2f} {payload.get('currency') or 'USD'}."
     )
-    item["pending_payload"] = None
     _record_process_run(
         task=f"[Batch {batch_id}] Process {filename}",
         invoice_number=payload.get("invoice_number"),
@@ -1624,9 +1660,25 @@ def _decide_batch_item_locked(batch_id: str, item: Dict[str, Any], approved: boo
         amount=payload.get("amount"),
         status="COMPLETED",
         decision="Approved & Posted",
-        reason=item["reason"],
+        reason=reason,
         report=None,
+        org_id=org_id,
     )
+    return {
+        "status": "COMPLETED",
+        "decision": "Approved & Posted",
+        "ledger_entry_id": entry_id,
+        "reason": reason,
+    }
+
+
+def _apply_item_outcome(item: Dict[str, Any], outcome: Dict[str, Any]) -> None:
+    item["status"] = outcome["status"]
+    item["decision"] = outcome["decision"]
+    item["reason"] = outcome["reason"]
+    if "ledger_entry_id" in outcome:
+        item["ledger_entry_id"] = outcome["ledger_entry_id"]
+    item["pending_payload"] = None
 
 
 @app.post("/api/batch/{batch_id}/items/{item_id}/decide")
@@ -1642,14 +1694,35 @@ def decide_batch_item(batch_id: str, item_id: str, body: ApprovalRequest, reques
             raise HTTPException(status_code=404, detail="Batch item not found")
         if item["status"] != "WAITING_FOR_APPROVAL":
             raise HTTPException(status_code=400, detail="Item is not waiting for approval")
-        _decide_batch_item_locked(batch_id, item, body.approved, org_id=org_id)
-        _save_batch_db(batch)
-        return _serialize_batch(batch)
+        filename = item["filename"]
+        payload = dict(item.get("pending_payload") or {})
+        item["status"] = "PROCESSING"
+
+    try:
+        outcome = _resolve_batch_item_decision(
+            batch_id=batch_id,
+            filename=filename,
+            payload=payload,
+            approved=body.approved,
+            org_id=org_id,
+        )
+    except Exception:
+        with _BATCH_LOCK:
+            item["status"] = "WAITING_FOR_APPROVAL"
+        raise
+
+    with _BATCH_LOCK:
+        _apply_item_outcome(item, outcome)
+        snap = _make_batch_snapshot(batch)
+        serialized = _serialize_batch(batch)
+    _save_batch_snapshot(snap)
+    return serialized
 
 
 @app.post("/api/batch/{batch_id}/approve-all")
 def approve_all_batch_items(batch_id: str, request: Request) -> Dict[str, Any]:
     org_id = _get_auth_context(request)["org_id"]
+    pending: List[tuple] = []
     with _BATCH_LOCK:
         _load_batches_db()
         batch = _BATCHES.get(batch_id)
@@ -1657,9 +1730,33 @@ def approve_all_batch_items(batch_id: str, request: Request) -> Dict[str, Any]:
             raise HTTPException(status_code=404, detail="Batch not found")
         for item in batch["items"]:
             if item["status"] == "WAITING_FOR_APPROVAL":
-                _decide_batch_item_locked(batch_id, item, True, org_id=org_id)
-        _save_batch_db(batch)
-        return _serialize_batch(batch)
+                pending.append((item, item["filename"], dict(item.get("pending_payload") or {})))
+                item["status"] = "PROCESSING"
+
+    outcomes: List[tuple] = []
+    for item, filename, payload in pending:
+        try:
+            outcome = _resolve_batch_item_decision(
+                batch_id=batch_id,
+                filename=filename,
+                payload=payload,
+                approved=True,
+                org_id=org_id,
+            )
+            outcomes.append((item, outcome))
+        except Exception:
+            outcomes.append((item, None))
+
+    with _BATCH_LOCK:
+        for item, outcome in outcomes:
+            if outcome is None:
+                item["status"] = "WAITING_FOR_APPROVAL"
+            else:
+                _apply_item_outcome(item, outcome)
+        snap = _make_batch_snapshot(batch)
+        serialized = _serialize_batch(batch)
+    _save_batch_snapshot(snap)
+    return serialized
 
 
 class PayLedgerRequest(BaseModel):

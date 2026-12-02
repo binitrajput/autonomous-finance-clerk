@@ -282,7 +282,7 @@ export function BatchQueuePanel({
         return;
       }
       setBatches((prev) => prev.map((b) => (b.batch_id === batchId ? data : b)));
-      await onRefreshData();
+      void onRefreshData();
       onShowToast(
         approved ? 'success' : 'error',
         approved ? 'Invoice approved and posted to ledger.' : 'Invoice approval declined.',
@@ -304,7 +304,7 @@ export function BatchQueuePanel({
         return;
       }
       setBatches((prev) => prev.map((b) => (b.batch_id === batchId ? data : b)));
-      await onRefreshData();
+      void onRefreshData();
       onShowToast('success', 'All parked approvals processed.');
     } catch {
       onShowToast('error', 'Bulk approval failed.');
