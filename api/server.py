@@ -1,6 +1,8 @@
 """FastAPI backend with real-time SSE streaming and SPA static serving."""
 
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import queue
@@ -10,6 +12,8 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import httpx
 
 from fastapi import FastAPI, File, HTTPException, Request, Response as FastAPIResponse, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -226,6 +230,9 @@ def health() -> Dict[str, Any]:
         "has_api_key": agent._check_api_credentials(),
         "approval_threshold": config.APPROVAL_THRESHOLD,
         "google_client_id": os.getenv("GOOGLE_CLIENT_ID", "").strip() or None,
+        "razorpay_configured": bool(
+            os.getenv("RAZORPAY_KEY_ID", "").strip() and os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+        ),
     }
 
 
@@ -1634,6 +1641,199 @@ def approve_all_batch_items(batch_id: str, request: Request) -> Dict[str, Any]:
 class PayLedgerRequest(BaseModel):
     payment_ref: Optional[str] = None
     method: Optional[str] = None
+
+
+class RazorpayOrderRequest(BaseModel):
+    currency: Optional[str] = None
+
+
+class RazorpayVerifyRequest(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+
+
+def _razorpay_keys() -> tuple[str, str]:
+    key_id = os.getenv("RAZORPAY_KEY_ID", "").strip()
+    key_secret = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+    if not key_id or not key_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="Razorpay is not configured (set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env).",
+        )
+    return key_id, key_secret
+
+
+def _mark_ledger_paid_atomic(
+    conn: Any,
+    ledger_id: int,
+    org_id: Optional[int],
+    payment_ref: str,
+    note_label: str,
+) -> Dict[str, Any]:
+    if org_id is not None:
+        row = conn.execute(
+            "SELECT id, invoice_number, vendor_id, amount, currency, status, notes FROM ledger WHERE id = ? AND org_id = ?",
+            (ledger_id, org_id),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT id, invoice_number, vendor_id, amount, currency, status, notes FROM ledger WHERE id = ?",
+            (ledger_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Ledger entry not found")
+    current_status = (row["status"] or "").lower()
+    if current_status == "paid":
+        raise HTTPException(status_code=400, detail="Ledger entry is already paid")
+    if current_status == "rejected":
+        raise HTTPException(status_code=400, detail="Rejected ledger entries cannot be paid")
+
+    existing_notes = (row["notes"] or "").strip()
+    payment_note = f"{note_label} · Ref: {payment_ref}"
+    updated_notes = f"{existing_notes} | {payment_note}" if existing_notes else payment_note
+
+    if org_id is not None:
+        cur = conn.execute(
+            "UPDATE ledger SET status = 'paid', notes = ? WHERE id = ? AND org_id = ? AND LOWER(status) != 'paid'",
+            (updated_notes, ledger_id, org_id),
+        )
+    else:
+        cur = conn.execute(
+            "UPDATE ledger SET status = 'paid', notes = ? WHERE id = ? AND LOWER(status) != 'paid'",
+            (updated_notes, ledger_id),
+        )
+    if cur.rowcount == 0:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="Ledger entry is already paid")
+    conn.commit()
+    return {
+        "ok": True,
+        "ledger_id": ledger_id,
+        "invoice_number": row["invoice_number"],
+        "amount": row["amount"],
+        "currency": row["currency"] or "USD",
+        "status": "paid",
+        "payment_reference": payment_ref,
+    }
+
+
+@app.post("/api/ledger/{ledger_id}/razorpay/order")
+def create_razorpay_order(
+    ledger_id: int, request: Request, req: Optional[RazorpayOrderRequest] = None
+) -> Dict[str, Any]:
+    """Create a real Razorpay Order via /v1/orders before opening Checkout."""
+    key_id, key_secret = _razorpay_keys()
+    org_id = _get_auth_context(request)["org_id"]
+    conn = get_connection(config.DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT id, invoice_number, amount, currency, status FROM ledger WHERE id = ? AND org_id = ?",
+            (ledger_id, org_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Ledger entry not found")
+        current_status = (row["status"] or "").lower()
+        if current_status == "paid":
+            raise HTTPException(status_code=400, detail="Ledger entry is already paid")
+        if current_status == "rejected":
+            raise HTTPException(status_code=400, detail="Rejected ledger entries cannot be paid")
+
+        currency = ((req.currency if req and req.currency else None) or row["currency"] or "INR").strip().upper()
+        amount_subunits = max(100, int(round(float(row["amount"] or 1.0) * 100)))
+        payload = {
+            "amount": amount_subunits,
+            "currency": currency,
+            "receipt": f"ledger_{ledger_id}_{uuid.uuid4().hex[:6]}",
+            "notes": {
+                "ledger_id": str(ledger_id),
+                "org_id": str(org_id),
+                "invoice_number": str(row["invoice_number"]),
+            },
+        }
+        r = httpx.post(
+            "https://api.razorpay.com/v1/orders",
+            auth=(key_id, key_secret),
+            json=payload,
+            timeout=15.0,
+        )
+        if r.status_code >= 400:
+            err = r.json().get("error", {}).get("description") if r.headers.get("content-type", "").startswith("application/json") else r.text
+            raise HTTPException(status_code=400, detail=f"Razorpay order error: {err}")
+        order = r.json()
+        return {
+            "order_id": order["id"],
+            "amount": order["amount"],
+            "currency": order["currency"],
+            "key_id": key_id,
+            "ledger_id": ledger_id,
+            "invoice_number": row["invoice_number"],
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/ledger/{ledger_id}/razorpay/verify")
+def verify_razorpay_payment(
+    ledger_id: int, req: RazorpayVerifyRequest, request: Request
+) -> Dict[str, Any]:
+    """Verify Razorpay HMAC-SHA256 signature and atomically mark ledger paid."""
+    _, key_secret = _razorpay_keys()
+    expected_sig = hmac.new(
+        key_secret.encode("utf-8"),
+        f"{req.razorpay_order_id}|{req.razorpay_payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected_sig, req.razorpay_signature.strip()):
+        raise HTTPException(status_code=400, detail="Invalid Razorpay payment signature (HMAC check failed).")
+
+    org_id = _get_auth_context(request)["org_id"]
+    conn = get_connection(config.DB_PATH)
+    try:
+        return _mark_ledger_paid_atomic(
+            conn=conn,
+            ledger_id=ledger_id,
+            org_id=org_id,
+            payment_ref=req.razorpay_payment_id.strip(),
+            note_label="Razorpay HMAC-Verified Settlement",
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/webhooks/razorpay")
+async def razorpay_webhook(request: Request) -> Dict[str, Any]:
+    """Optional Razorpay webhook handler verifying X-Razorpay-Signature."""
+    secret = (os.getenv("RAZORPAY_WEBHOOK_SECRET") or os.getenv("RAZORPAY_KEY_SECRET") or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="Razorpay webhook secret not configured.")
+    raw_body = await request.body()
+    sig = request.headers.get("X-Razorpay-Signature", "").strip()
+    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not sig or not hmac.compare_digest(expected, sig):
+        raise HTTPException(status_code=400, detail="Invalid X-Razorpay-Signature")
+
+    event = json.loads(raw_body.decode("utf-8") or "{}")
+    if event.get("event") == "payment.captured":
+        payment = event.get("payload", {}).get("payment", {}).get("entity", {})
+        notes = payment.get("notes") or {}
+        lid = notes.get("ledger_id")
+        pid = payment.get("id")
+        if lid and pid:
+            conn = get_connection(config.DB_PATH)
+            try:
+                _mark_ledger_paid_atomic(
+                    conn=conn,
+                    ledger_id=int(lid),
+                    org_id=int(notes["org_id"]) if notes.get("org_id") else None,
+                    payment_ref=str(pid),
+                    note_label="Razorpay Webhook Settlement",
+                )
+            except HTTPException:
+                pass
+            finally:
+                conn.close()
+    return {"ok": True}
 
 
 @app.post("/api/ledger/{ledger_id}/pay")

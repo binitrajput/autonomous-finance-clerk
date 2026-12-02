@@ -538,6 +538,94 @@ export function App() {
     }
   };
 
+  const handlePayRazorpay = async () => {
+    if (!paymentTarget) return;
+    setPaying(true);
+    setPaymentError(null);
+    try {
+      const orderRes = await fetch(`/api/ledger/${paymentTarget.ledgerId}/razorpay/order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currency: paymentTarget.currency || 'INR' }),
+      });
+      const order = await orderRes.json().catch(() => ({}));
+      if (!orderRes.ok) {
+        setPaymentError(order.detail || 'Could not initialize Razorpay order.');
+        setPaying(false);
+        return;
+      }
+
+      const loadRazorpay = (): Promise<void> =>
+        new Promise((resolve, reject) => {
+          const w = window as unknown as { Razorpay?: unknown };
+          if (w.Razorpay) {
+            resolve();
+            return;
+          }
+          const script = document.createElement('script');
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          script.async = true;
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error('Failed to load Razorpay Checkout'));
+          document.head.appendChild(script);
+        });
+
+      await loadRazorpay();
+      type RazorpayCtor = new (opts: Record<string, unknown>) => { open: () => void };
+      const Razorpay = (window as unknown as { Razorpay: RazorpayCtor }).Razorpay;
+      const rzp = new Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: authUser?.org_name || 'Autonomous Finance Clerk',
+        description: `Invoice ${paymentTarget.invoiceNumber}`,
+        order_id: order.order_id,
+        prefill: {
+          name: authUser?.name || '',
+          email: authUser?.email || '',
+        },
+        modal: {
+          ondismiss: () => setPaying(false),
+        },
+        handler: async (resp: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          try {
+            const verifyRes = await fetch(`/api/ledger/${paymentTarget.ledgerId}/razorpay/verify`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(resp),
+            });
+            const vData = await verifyRes.json().catch(() => ({}));
+            if (!verifyRes.ok) {
+              setPaymentError(vData.detail || 'Razorpay signature verification failed.');
+              return;
+            }
+            setPaymentSuccess({
+              paymentReference: vData.payment_reference || resp.razorpay_payment_id,
+              invoiceNumber: paymentTarget.invoiceNumber,
+              vendorName: paymentTarget.vendorName,
+              amount: paymentTarget.amount,
+              currency: paymentTarget.currency || order.currency,
+            });
+            await fetchData();
+            showToast('success', `Razorpay verified (${vData.payment_reference}). Ledger marked Paid.`);
+          } catch {
+            setPaymentError('Failed to verify Razorpay payment.');
+          } finally {
+            setPaying(false);
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : 'Razorpay initialization failed.');
+      setPaying(false);
+    }
+  };
+
   const handleStartResize = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     setIsResizing(true);
@@ -889,12 +977,14 @@ export function App() {
         paying={paying}
         paymentSuccess={paymentSuccess}
         paymentError={paymentError}
+        razorpayEnabled={Boolean(health?.razorpay_configured)}
         onCancel={() => {
           setPaymentTarget(null);
           setPaymentSuccess(null);
           setPaymentError(null);
         }}
         onConfirm={handleConfirmPayment}
+        onPayRazorpay={handlePayRazorpay}
       />
 
       {toast && (

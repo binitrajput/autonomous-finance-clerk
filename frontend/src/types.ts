@@ -4,6 +4,7 @@ export interface HealthInfo {
   litellm_available: boolean;
   has_api_key: boolean;
   approval_threshold: number;
+  razorpay_configured?: boolean;
 }
 
 export interface InvoiceFile {

@@ -28,8 +28,10 @@ interface PaymentModalProps {
   paying: boolean;
   paymentSuccess: PaymentSuccessInfo | null;
   paymentError: string | null;
+  razorpayEnabled?: boolean;
   onCancel: () => void;
   onConfirm: (opts?: { paymentRef?: string; method?: 'upi' | 'bank' }) => void;
+  onPayRazorpay?: () => void;
 }
 
 export function PaymentModal({
@@ -37,10 +39,12 @@ export function PaymentModal({
   paying,
   paymentSuccess,
   paymentError,
+  razorpayEnabled = false,
   onCancel,
   onConfirm,
+  onPayRazorpay,
 }: PaymentModalProps) {
-  const [payMethod, setPayMethod] = useState<'upi' | 'bank'>('bank');
+  const [payMethod, setPayMethod] = useState<'upi' | 'razorpay' | 'bank'>('bank');
   const [upiInput, setUpiInput] = useState('');
   const [upiAmount, setUpiAmount] = useState('1.00');
   const [utrInput, setUtrInput] = useState('');
@@ -48,11 +52,11 @@ export function PaymentModal({
   useEffect(() => {
     if (!target) return;
     const isInr = (target.currency || 'USD').toUpperCase() === 'INR';
-    setPayMethod(isInr || target.upiId ? 'upi' : 'bank');
+    setPayMethod(isInr || target.upiId ? 'upi' : razorpayEnabled ? 'razorpay' : 'bank');
     setUpiInput(target.upiId || '');
     setUpiAmount(isInr ? target.amount.toFixed(2) : '1.00');
     setUtrInput('');
-  }, [target]);
+  }, [target, razorpayEnabled]);
 
   if (!target && !paymentSuccess) return null;
 
@@ -196,7 +200,7 @@ export function PaymentModal({
               </div>
 
               {/* Settlement Method Switcher */}
-              <div className="mt-3 grid grid-cols-2 rounded-lg bg-[#F1F5F9] p-1 text-xs font-medium">
+              <div className={`mt-3 grid rounded-lg bg-[#F1F5F9] p-1 text-xs font-medium ${razorpayEnabled ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 <button
                   type="button"
                   onClick={() => setPayMethod('upi')}
@@ -207,8 +211,22 @@ export function PaymentModal({
                   }`}
                 >
                   <QrCode className="h-3.5 w-3.5" />
-                  <span>UPI QR (Live)</span>
+                  <span>UPI QR</span>
                 </button>
+                {razorpayEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod('razorpay')}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 transition ${
+                      payMethod === 'razorpay'
+                        ? 'bg-white text-[#172033] shadow-xs'
+                        : 'text-[#64748B] hover:text-[#172033]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>Razorpay</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPayMethod('bank')}
@@ -223,7 +241,17 @@ export function PaymentModal({
                 </button>
               </div>
 
-              {payMethod === 'upi' ? (
+              {payMethod === 'razorpay' ? (
+                <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[11px] text-[#172033]">
+                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16A34A]" />
+                  <span>
+                    <strong>Razorpay Gateway (Test Mode):</strong> Creates a live order via{' '}
+                    <code>/v1/orders</code>, opens Razorpay Checkout, and verifies the{' '}
+                    <strong>HMAC-SHA256</strong> signature before atomically marking the ledger{' '}
+                    <strong>paid</strong>.
+                  </span>
+                </div>
+              ) : payMethod === 'upi' ? (
                 <div className="mt-3 space-y-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
                   <div className="grid grid-cols-3 gap-2">
                     <div className="col-span-2">
@@ -314,17 +342,25 @@ export function PaymentModal({
                 <button
                   type="button"
                   disabled={paying}
-                  onClick={() =>
+                  onClick={() => {
+                    if (payMethod === 'razorpay' && onPayRazorpay) {
+                      onPayRazorpay();
+                      return;
+                    }
                     onConfirm({
-                      method: payMethod,
+                      method: payMethod === 'upi' ? 'upi' : 'bank',
                       paymentRef: payMethod === 'upi' ? utrInput.trim() || undefined : undefined,
-                    })
-                  }
+                    });
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1F2937] disabled:opacity-60"
                 >
                   {paying ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" /> Processing Payout...
+                    </>
+                  ) : payMethod === 'razorpay' ? (
+                    <>
+                      <ShieldCheck className="h-3.5 w-3.5" /> Pay via Razorpay
                     </>
                   ) : payMethod === 'upi' ? (
                     <>
