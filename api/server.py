@@ -236,13 +236,19 @@ def health() -> Dict[str, Any]:
     }
 
 
+_SCHEMA_DONE: set[str] = set()
+
+
 def _ensure_avatar_column() -> None:
+    if "avatar" in _SCHEMA_DONE:
+        return
     conn = get_connection(config.DB_PATH)
     try:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "avatar_url" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
             conn.commit()
+        _SCHEMA_DONE.add("avatar")
     finally:
         conn.close()
 
@@ -861,6 +867,8 @@ _VENDOR_BANK_BACKFILL = {
 
 
 def _ensure_vendor_bank_columns() -> None:
+    if "vendor_bank" in _SCHEMA_DONE:
+        return
     conn = get_connection(config.DB_PATH)
     try:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(vendors)").fetchall()}
@@ -902,6 +910,7 @@ def _ensure_vendor_bank_columns() -> None:
             (gg_id,),
         )
         conn.commit()
+        _SCHEMA_DONE.add("vendor_bank")
     finally:
         conn.close()
 
@@ -1129,12 +1138,15 @@ def _sync_batch_items_on_approval(
 
 
 def _ensure_duration_column() -> None:
+    if "duration" in _SCHEMA_DONE:
+        return
     conn = get_connection(config.DB_PATH)
     try:
         cols = {row[1] for row in conn.execute("PRAGMA table_info(process_runs)").fetchall()}
         if "duration_sec" not in cols:
             conn.execute("ALTER TABLE process_runs ADD COLUMN duration_sec REAL")
             conn.commit()
+        _SCHEMA_DONE.add("duration")
     finally:
         conn.close()
 
@@ -1328,6 +1340,8 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1
 
 
 def _ensure_batch_table() -> None:
+    if "batch_table" in _SCHEMA_DONE:
+        return
     conn = get_connection(config.DB_PATH)
     try:
         conn.execute(
@@ -1340,6 +1354,7 @@ def _ensure_batch_table() -> None:
             )"""
         )
         conn.commit()
+        _SCHEMA_DONE.add("batch_table")
     finally:
         conn.close()
 
