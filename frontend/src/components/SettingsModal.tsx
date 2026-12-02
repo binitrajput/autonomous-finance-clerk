@@ -13,6 +13,7 @@ interface SettingsModalProps {
   agentMode: 'hybrid' | 'react';
   avatarUrl?: string | null;
   userName?: string;
+  isDemo?: boolean;
   onChangeModel: (model: string) => void;
   onChangeAgentMode: (mode: 'hybrid' | 'react') => void;
   onToggleTokenUsage: () => void;
@@ -32,6 +33,7 @@ export function SettingsModal({
   agentMode,
   avatarUrl,
   userName = 'User',
+  isDemo = false,
   onChangeModel,
   onChangeAgentMode,
   onToggleTokenUsage,
@@ -236,29 +238,31 @@ export function SettingsModal({
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#E2E8F0] p-3.5">
-            <p className="font-semibold text-[#172033]">Demo Database</p>
-            <p className="mt-1 text-[11px] text-[#64748B]">
-              Restore all vendors, purchase orders, ledger entries, and run history back to the
-              initial seed state.
-            </p>
-            <button
-              type="button"
-              disabled={resetting || isRunning}
-              onClick={() => {
-                onClose();
-                onRequestReset();
-              }}
-              className="group mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#172033] transition hover:border-red-200 hover:bg-red-50 hover:text-[#DC2626] disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-[#64748B] transition-colors group-hover:text-[#DC2626] ${
-                  resetting ? 'animate-spin' : ''
-                }`}
-              />
-              <span>Reset Demo Database</span>
-            </button>
-          </div>
+          {isDemo && (
+            <div className="rounded-lg border border-[#E2E8F0] p-3.5">
+              <p className="font-semibold text-[#172033]">Demo Database</p>
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                Restore all vendors, purchase orders, ledger entries, and run history back to the
+                initial seed state.
+              </p>
+              <button
+                type="button"
+                disabled={resetting || isRunning}
+                onClick={() => {
+                  onClose();
+                  onRequestReset();
+                }}
+                className="group mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#172033] transition hover:border-red-200 hover:bg-red-50 hover:text-[#DC2626] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-[#64748B] transition-colors group-hover:text-[#DC2626] ${
+                    resetting ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>Reset Demo Database</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="mt-5 flex justify-end">

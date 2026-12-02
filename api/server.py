@@ -37,7 +37,7 @@ from company_system.db_adapter import (
     get_connection,
     is_postgres,
 )
-from company_system.setup_db import initialize_database, reset_database
+from company_system.setup_db import initialize_database, reset_database, reset_demo_org
 from tools.supabase_storage import (
     ensure_local_org_invoice,
     is_storage_enabled,
@@ -1052,21 +1052,29 @@ def create_purchase_order(req: CreatePORequest, request: Request) -> Dict[str, A
 
 
 @app.post("/api/erp/reset")
-def reset_erp() -> Dict[str, Any]:
-    global _BATCHES_LOADED
-    reset_database()
+def reset_erp(request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
+    if int(org_id) != 1:
+        raise HTTPException(status_code=403, detail="Database reset is only available in Demo mode.")
+    reset_demo_org(config.DB_PATH)
     with _BATCH_LOCK:
-        _BATCHES.clear()
-        _BATCHES_LOADED = True
-        conn = get_connection(config.DB_PATH)
-        try:
-            conn.execute("DELETE FROM batch_runs")
-            conn.commit()
-        except DBOperationalError:
-            pass
-        finally:
-            conn.close()
-    return {"ok": True, "message": "Company ERP database reset to clean seed state."}
+        _load_batches_db()
+        demo_batch_ids = [
+            bid for bid, b in _BATCHES.items() if int(b.get("org_id", 1)) == 1
+        ]
+        for bid in demo_batch_ids:
+            _BATCHES.pop(bid, None)
+        if demo_batch_ids:
+            conn = get_connection(config.DB_PATH)
+            try:
+                for bid in demo_batch_ids:
+                    conn.execute("DELETE FROM batch_runs WHERE batch_id = ?", (bid,))
+                conn.commit()
+            except DBOperationalError:
+                pass
+            finally:
+                conn.close()
+    return {"ok": True, "message": "Demo ERP database reset to clean seed state."}
 
 
 @app.post("/api/audio/transcribe")

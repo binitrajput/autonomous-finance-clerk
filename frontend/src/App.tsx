@@ -945,6 +945,7 @@ export function App() {
         }}
         onToggleTokenUsage={toggleTokenUsage}
         onClose={() => setSettingsModalOpen(false)}
+        isDemo={authUser?.mode === 'demo'}
         onRequestReset={() => setResetModalOpen(true)}
       />
 
