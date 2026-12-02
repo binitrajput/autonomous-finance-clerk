@@ -77,10 +77,12 @@ def _extract_with_llm(text: Optional[str] = None, image_b64_list: Optional[List[
                     "llm_calls": 1,
                 }
             return parsed
-        except Exception:
+        except Exception as exc:
             if attempt == 0:
                 import time
-                time.sleep(0.8)
+                err_txt = str(exc).lower()
+                is_rl = "429" in err_txt or "rate limit" in err_txt or "ratelimit" in type(exc).__name__.lower()
+                time.sleep(2.0 if is_rl else 0.8)
                 continue
             return None
 

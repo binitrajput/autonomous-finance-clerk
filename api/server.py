@@ -1227,7 +1227,10 @@ def _execute_batch_worker(batch_id: str, req: StartBatchRequest, org_id: int = 1
     with _BATCH_LOCK:
         item_ids = [item["item_id"] for item in _BATCHES[batch_id]["items"]]
 
-    for item_id in item_ids:
+    for idx, item_id in enumerate(item_ids):
+        if idx > 0 and len(item_ids) > 15 and req.model_name != "Deterministic Engine":
+            # Gentle pacing for large batches (>15 PDFs) to avoid provider RPM rate limits
+            time.sleep(1.5)
         item_started_ts = time.time()
         with _BATCH_LOCK:
             item = next(i for i in _BATCHES[batch_id]["items"] if i["item_id"] == item_id)

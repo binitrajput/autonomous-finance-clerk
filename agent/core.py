@@ -436,8 +436,28 @@ class AutonomousAgent:
         if "gemini-3" not in self.model_name.lower():
             request_options["temperature"] = 0.0
 
+        response = None
+        last_error: Optional[Exception] = None
+        for attempt in range(2):
+            try:
+                response = litellm.completion(**request_options)
+                break
+            except Exception as e:
+                last_error = e
+                error_text = str(e).lower()
+                is_rate_limited = "429" in error_text or "ratelimit" in type(e).__name__.lower() or "rate limit" in error_text
+                if attempt == 0 and (is_rate_limited or "503" in error_text):
+                    retry_delay = re.search(r"try again in\s+([\d.]+)\s*s", error_text)
+                    wait_seconds = min(5, max(1, math.ceil(float(retry_delay.group(1))))) if retry_delay else 2
+                    time.sleep(wait_seconds)
+                    continue
+                break
+
+        if response is None:
+            print(f"⚠️ Hybrid intent LLM call failed ({last_error}); falling back to deterministic rules.")
+            return None
+
         try:
-            response = litellm.completion(**request_options)
             if usage_out is not None:
                 u = self._extract_usage(response)
                 usage_out["prompt_tokens"] += u["prompt_tokens"]
