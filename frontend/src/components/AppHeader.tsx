@@ -165,15 +165,17 @@ export function AppHeader({
           >
             <History className="h-3.5 w-3.5 shrink-0" />
             <span>Run History</span>
-            <span
-              className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold transition-colors duration-200 ${
-                activeTab === 'history'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-[#E2E8F0] text-[#172033]'
-              }`}
-            >
-              {runCount}
-            </span>
+            {runCount > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold transition-colors duration-200 ${
+                  activeTab === 'history'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[#E2E8F0] text-[#172033]'
+                }`}
+              >
+                {runCount}
+              </span>
+            )}
           </button>
           <button
             ref={(el) => {
