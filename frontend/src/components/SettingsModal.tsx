@@ -284,25 +284,49 @@ export function SettingsModal({
             <p className="mt-1 text-[11px] text-[#64748B]">
               Connect your organization&apos;s Razorpay Key ID &amp; Secret for vendor payouts.
             </p>
-            <div className="mt-2.5 space-y-2">
-              <input
-                type="text"
-                value={rzpKeyId}
-                onChange={(e) => setRzpKeyId(e.target.value)}
-                placeholder="Razorpay Key ID (e.g. rzp_test_...)"
-                className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
-              />
-              <input
-                type="password"
-                value={rzpKeySecret}
-                onChange={(e) => setRzpKeySecret(e.target.value)}
-                placeholder={
-                  rzpConfigured && !rzpUsingDefault
-                    ? 'Key Secret saved (leave blank to keep)'
-                    : 'Razorpay Key Secret'
-                }
-                className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
-              />
+            <div className="mt-2.5 space-y-2.5">
+              <div>
+                <label
+                  htmlFor="razorpay-key-id"
+                  className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[#64748B]"
+                >
+                  Razorpay Key ID
+                </label>
+                <input
+                  id="razorpay-key-id"
+                  name="razorpay_key_id"
+                  type="text"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  value={rzpKeyId}
+                  onChange={(e) => setRzpKeyId(e.target.value)}
+                  placeholder="e.g. rzp_test_... or rzp_live_..."
+                  className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="razorpay-key-secret"
+                  className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[#64748B]"
+                >
+                  Razorpay Key Secret
+                </label>
+                <input
+                  id="razorpay-key-secret"
+                  name="razorpay_key_secret"
+                  type="password"
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  value={rzpKeySecret}
+                  onChange={(e) => setRzpKeySecret(e.target.value)}
+                  placeholder={
+                    rzpConfigured && !rzpUsingDefault
+                      ? 'Key Secret saved (leave blank to keep)'
+                      : 'Enter your Razorpay Key Secret'
+                  }
+                  className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
+                />
+              </div>
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <div className="flex items-center gap-2">
                   <button
