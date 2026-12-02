@@ -58,15 +58,10 @@ export function InvoiceConfiguration({
         </div>
 
         <div className="flex flex-col justify-end">
-          <div className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5">
-            <div>
-              <span className="block text-xs font-medium text-[#172033]">
-                Auto-Approve Gate
-              </span>
-              <span className="block text-[10px] text-[#64748B]">
-                Bypass manual pause
-              </span>
-            </div>
+          <div className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+            <span className="text-xs font-medium text-[#172033]">
+              Auto-Approve
+            </span>
             <button
               type="button"
               role="switch"

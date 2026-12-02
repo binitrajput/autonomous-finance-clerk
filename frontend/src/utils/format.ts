@@ -85,7 +85,7 @@ export const SAMPLE_INVOICES: SampleInvoicePreset[] = [
   {
     file: 'zamp_ZMP-2026-1094.pdf',
     vendor: 'Zamp AI',
-    scenario: 'Happy Path (Zamp)',
+    scenario: 'Happy Path',
     description: 'Zamp · PO-RME-2026-07',
     amount: '$16,108',
   },
