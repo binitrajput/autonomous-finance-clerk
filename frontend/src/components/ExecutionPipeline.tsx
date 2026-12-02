@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -198,19 +198,49 @@ export function ExecutionPipeline({
 }: ExecutionPipelineProps) {
   const states = deriveStageStates(steps, isRunning, approvalPrompt, runResult);
   const [elapsedSec, setElapsedSec] = useState<number | null>(null);
+  const activeMsRef = useRef<number>(0);
+  const lastTickRef = useRef<number | null>(null);
+  const isPausedForApproval = Boolean(isRunning && approvalPrompt);
+
+  useEffect(() => {
+    if (isRunning) {
+      activeMsRef.current = 0;
+      lastTickRef.current = Date.now();
+      setElapsedSec(0);
+    } else {
+      if (lastTickRef.current !== null) {
+        activeMsRef.current += Date.now() - lastTickRef.current;
+        lastTickRef.current = null;
+      }
+      if (activeMsRef.current > 0) {
+        setElapsedSec(Math.max(1, Math.round(activeMsRef.current / 1000)));
+      }
+    }
+  }, [isRunning]);
 
   useEffect(() => {
     if (!isRunning) return;
-    const start = Date.now();
-    setElapsedSec(0);
+    if (isPausedForApproval) {
+      if (lastTickRef.current !== null) {
+        activeMsRef.current += Date.now() - lastTickRef.current;
+        lastTickRef.current = null;
+      }
+      setElapsedSec(Math.floor(activeMsRef.current / 1000));
+      return;
+    }
+    lastTickRef.current = Date.now();
     const id = window.setInterval(() => {
-      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+      const now = Date.now();
+      if (lastTickRef.current !== null) {
+        activeMsRef.current += now - lastTickRef.current;
+        lastTickRef.current = now;
+      }
+      setElapsedSec(Math.floor(activeMsRef.current / 1000));
     }, 500);
     return () => {
       window.clearInterval(id);
-      setElapsedSec(Math.max(1, Math.round((Date.now() - start) / 1000)));
     };
-  }, [isRunning]);
+  }, [isRunning, isPausedForApproval]);
 
   const activeTool = isRunning && steps.length > 0 ? steps[steps.length - 1].tool : null;
 
@@ -232,7 +262,9 @@ export function ExecutionPipeline({
             </span>
           )}
           <span>
-            {isRunning
+            {isPausedForApproval
+              ? 'Paused for approval'
+              : isRunning
               ? 'Executing stages...'
               : runResult
               ? `Finished (${runResult.steps.length} steps)`

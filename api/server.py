@@ -680,6 +680,7 @@ def _derive_decision(result: Dict[str, Any]) -> str:
 def _execute_run_worker(run_id: str, req: StartRunRequest, org_id: int = 1) -> None:
     set_current_org_id(org_id)
     run_started_ts = time.time()
+    approval_wait_sec = 0.0
     run_state = _RUNS[run_id]
     ev_queue: queue.Queue = run_state["queue"]
 
@@ -693,6 +694,7 @@ def _execute_run_worker(run_id: str, req: StartRunRequest, org_id: int = 1) -> N
     })
 
     def approval_handler(question: str, context: Dict[str, Any]) -> bool:
+        nonlocal approval_wait_sec
         if req.auto_approve:
             emit("approval_resolved", {"approved": True, "source": "auto_approve", "context": context})
             return True
@@ -700,7 +702,9 @@ def _execute_run_worker(run_id: str, req: StartRunRequest, org_id: int = 1) -> N
         run_state["approval_event"] = approval_event
         run_state["approval_result"] = False
         emit("approval_required", {"question": question, "context": context})
+        wait_started = time.time()
         approval_event.wait(timeout=300)
+        approval_wait_sec += time.time() - wait_started
         approved = bool(run_state.get("approval_result", False))
         emit("approval_resolved", {"approved": approved, "source": "human_ui", "context": context})
         return approved
@@ -756,7 +760,7 @@ def _execute_run_worker(run_id: str, req: StartRunRequest, org_id: int = 1) -> N
         reason=reason_text,
         report=result.get("report"),
         org_id=org_id,
-        duration_sec=round(time.time() - run_started_ts, 2),
+        duration_sec=round(max(0.0, time.time() - run_started_ts - approval_wait_sec), 2),
     )
 
     if result.get("success") and decision == "Approved & Posted":
