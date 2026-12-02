@@ -136,7 +136,7 @@ export function SettingsModal({
                 </option>
                 <option value="groq/openai/gpt-oss-20b">groq/openai/gpt-oss-20b</option>
                 <option value="groq/llama-3.3-70b-versatile">groq/llama-3.3-70b-versatile</option>
-                <option value="gemini/gemini-2.5-flash">gemini/gemini-2.5-flash</option>
+                <option value="gemini/gemini-3.8-flash">gemini/gemini-3.8-flash</option>
                 <option value="Deterministic Engine">Deterministic Engine (Offline)</option>
               </select>
             </div>
