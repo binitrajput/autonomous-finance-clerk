@@ -53,12 +53,12 @@ export function InvoiceConfiguration({
             value={threshold}
             disabled={disabled}
             onChange={(e) => onThresholdChange(Number(e.target.value))}
-            className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#172033] transition focus:border-[#111827] disabled:opacity-50"
+            className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs font-medium text-[#172033] transition focus:border-[#111827] focus:bg-white disabled:opacity-50"
           />
         </div>
 
         <div className="flex flex-col justify-end">
-          <div className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+          <div className="flex h-9 items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3">
             <span className="text-xs font-medium text-[#172033]">
               Auto-Approve
             </span>
