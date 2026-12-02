@@ -8,6 +8,7 @@ export function DocumentPreview({ selectedFile }: DocumentPreviewProps) {
   const isPdf = selectedFile.toLowerCase().endsWith('.pdf');
   const isImage = /\.(png|jpe?g|webp)$/i.test(selectedFile);
   const fileUrl = `/api/invoices/file/${encodeURIComponent(selectedFile)}`;
+  const pdfUrl = `${fileUrl}#view=FitH`;
 
   return (
     <section
@@ -61,12 +62,12 @@ export function DocumentPreview({ selectedFile }: DocumentPreviewProps) {
       ) : isPdf ? (
         <iframe
           key={selectedFile}
-          src={fileUrl}
+          src={pdfUrl}
           title={`Invoice PDF Preview: ${selectedFile}`}
-          className="h-[460px] w-full bg-[#F1F5F9]"
+          className="h-[78vh] min-h-[540px] w-full bg-[#F1F5F9]"
         />
       ) : isImage ? (
-        <div className="flex h-[460px] items-center justify-center overflow-auto bg-[#F1F5F9] p-4">
+        <div className="flex h-[78vh] min-h-[540px] items-center justify-center overflow-auto bg-[#F1F5F9] p-4">
           <img
             key={selectedFile}
             src={fileUrl}

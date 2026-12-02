@@ -635,7 +635,7 @@ export function App() {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
       const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-      const clamped = Math.min(58, Math.max(24, Math.round(pct * 10) / 10));
+      const clamped = Math.min(72, Math.max(24, Math.round(pct * 10) / 10));
       setLeftWidthPct(clamped);
     };
     const onUp = () => {
@@ -683,7 +683,7 @@ export function App() {
           <div
             ref={splitContainerRef}
             className={`flex flex-col gap-6 lg:flex-row lg:items-stretch lg:gap-0 ${
-              isResizing ? 'select-none' : ''
+              isResizing ? 'select-none [&_iframe]:pointer-events-none' : ''
             }`}
           >
             {/* Left Column: Invoice Intake, Configuration & Document Preview */}
