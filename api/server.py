@@ -189,9 +189,12 @@ def _issue_auth_cookie(response: FastAPIResponse, claims: Dict[str, Any]) -> str
     return token
 
 
-def _query_table(table_name: str, order_by: str = "id DESC", org_id: int = 1) -> List[Dict[str, Any]]:
-    conn = get_connection(config.DB_PATH)
-    conn.row_factory = sqlite3.Row
+def _query_table(
+    table_name: str, order_by: str = "id DESC", org_id: int = 1, conn: Any = None
+) -> List[Dict[str, Any]]:
+    owns_conn = conn is None
+    if owns_conn:
+        conn = get_connection(config.DB_PATH)
     try:
         rows = conn.execute(
             f"SELECT * FROM {table_name} WHERE org_id = ? ORDER BY {order_by}",
@@ -199,7 +202,8 @@ def _query_table(table_name: str, order_by: str = "id DESC", org_id: int = 1) ->
         ).fetchall()
         return [dict(r) for r in rows]
     finally:
-        conn.close()
+        if owns_conn:
+            conn.close()
 
 
 def _org_invoice_dir(org_id: int) -> Path:
@@ -919,24 +923,28 @@ def _ensure_vendor_bank_columns() -> None:
 def get_erp_state(request: Request) -> Dict[str, Any]:
     _ensure_vendor_bank_columns()
     org_id = _get_auth_context(request)["org_id"]
-    vendors = _query_table("vendors", "id ASC", org_id=org_id)
-    vendor_by_id = {v["id"]: v for v in vendors}
-    ledger = _query_table("ledger", "id DESC", org_id=org_id)
-    for entry in ledger:
-        v = vendor_by_id.get(entry.get("vendor_id"))
-        if v:
-            entry["vendor_name"] = entry.get("vendor_name") or v.get("name")
-            entry["vendor_bank_name"] = v.get("bank_name")
-            entry["vendor_bank_account"] = v.get("bank_account")
-            entry["vendor_ifsc"] = v.get("ifsc_or_routing")
-            entry["vendor_upi_id"] = v.get("upi_id")
-    return {
-        "vendors": vendors,
-        "purchase_orders": _query_table("purchase_orders", "id ASC", org_id=org_id),
-        "ledger": ledger,
-        "processed_invoices": _query_table("processed_invoices", "id DESC", org_id=org_id),
-        "approval_events": _query_table("approval_events", "id DESC", org_id=org_id),
-    }
+    conn = get_connection(config.DB_PATH)
+    try:
+        vendors = _query_table("vendors", "id ASC", org_id=org_id, conn=conn)
+        vendor_by_id = {v["id"]: v for v in vendors}
+        ledger = _query_table("ledger", "id DESC", org_id=org_id, conn=conn)
+        for entry in ledger:
+            v = vendor_by_id.get(entry.get("vendor_id"))
+            if v:
+                entry["vendor_name"] = entry.get("vendor_name") or v.get("name")
+                entry["vendor_bank_name"] = v.get("bank_name")
+                entry["vendor_bank_account"] = v.get("bank_account")
+                entry["vendor_ifsc"] = v.get("ifsc_or_routing")
+                entry["vendor_upi_id"] = v.get("upi_id")
+        return {
+            "vendors": vendors,
+            "purchase_orders": _query_table("purchase_orders", "id ASC", org_id=org_id, conn=conn),
+            "ledger": ledger,
+            "processed_invoices": _query_table("processed_invoices", "id DESC", org_id=org_id, conn=conn),
+            "approval_events": _query_table("approval_events", "id DESC", org_id=org_id, conn=conn),
+        }
+    finally:
+        conn.close()
 
 
 @app.post("/api/erp/vendors")

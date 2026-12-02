@@ -1,6 +1,7 @@
 """Unified database adapter supporting Supabase PostgreSQL (when DATABASE_URL is set) and local SQLite."""
 
 import os
+import queue
 import re
 import sqlite3
 from datetime import date, datetime
@@ -170,9 +171,13 @@ class PgBoundCursor:
         return self._last_cur.fetchall() if self._last_cur else []
 
 
+_PG_POOL: "queue.LifoQueue[Any]" = queue.LifoQueue(maxsize=6)
+
+
 class PgConnectionWrapper:
-    def __init__(self, conn: Any):
+    def __init__(self, conn: Any, pooled: bool = False):
         self._conn = conn
+        self._pooled = pooled
         self.row_factory = None
 
     def cursor(self) -> PgBoundCursor:
@@ -208,17 +213,37 @@ class PgConnectionWrapper:
         self._conn.rollback()
 
     def close(self) -> None:
-        self._conn.close()
+        if not self._pooled:
+            self._conn.close()
+            return
+        try:
+            if not self._conn.closed:
+                self._conn.rollback()
+                _PG_POOL.put_nowait(self._conn)
+                return
+        except Exception:
+            pass
+        try:
+            self._conn.close()
+        except Exception:
+            pass
 
 
 def get_connection(db_path: Optional[str] = None) -> Any:
-    """Return a PostgreSQL connection wrapper if DATABASE_URL is set, else sqlite3 connection."""
+    """Return a PostgreSQL connection wrapper (pooled) if DATABASE_URL is set, else sqlite3 connection."""
     if is_postgres():
         if not PG_AVAILABLE:
             raise RuntimeError("psycopg[binary] is required when DATABASE_URL is set.")
+        while True:
+            try:
+                raw_conn = _PG_POOL.get_nowait()
+                if not raw_conn.closed:
+                    return PgConnectionWrapper(raw_conn, pooled=True)
+            except queue.Empty:
+                break
         dsn = _safe_pg_dsn(os.environ["DATABASE_URL"])
         conn = psycopg.connect(dsn, row_factory=dict_row)
-        return PgConnectionWrapper(conn)
+        return PgConnectionWrapper(conn, pooled=True)
     path = db_path or config.DB_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     conn = sqlite3.connect(path)
