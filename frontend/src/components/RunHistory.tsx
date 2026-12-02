@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -411,7 +412,9 @@ export function RunHistory({
       </div>
 
       {/* Right-Side Slide-Over Audit Drawer (expands left for Split-View PDF Preview) */}
-      {selectedRun && (() => {
+      {selectedRun &&
+        createPortal(
+          (() => {
         const { matchingLedger, ledgerStatus, isPostedRun, canPay } =
           getRunLedgerMeta(selectedRun);
         const reportText =
@@ -653,7 +656,9 @@ export function RunHistory({
             </div>
           </div>
         );
-      })()}
+      })(),
+          document.body,
+        )}
     </div>
   );
 }
