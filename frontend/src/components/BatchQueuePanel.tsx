@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -712,69 +713,80 @@ export function BatchQueuePanel({
       )}
 
       {/* Slide-Over Document Preview Drawer */}
-      {previewFile && (() => {
-        const fileUrl = `/api/invoices/file/${encodeURIComponent(previewFile)}`;
-        const isImage = /\.(png|jpe?g|webp)$/i.test(previewFile);
-        return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Preview ${previewFile}`}
-            className="backdrop-fade-in fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
-            onClick={() => setPreviewFile(null)}
-          >
-            <div
-              className="drawer-slide-in flex h-full w-full max-w-2xl flex-col border-l border-[#E2E8F0] bg-white shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
-                    Invoice Preview
-                  </p>
-                  <p className="truncate font-mono text-xs font-semibold text-[#172033]">
-                    {previewFile}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <a
-                    href={fileUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] hover:text-[#172033]"
+      {previewFile &&
+        createPortal(
+          (() => {
+            const fileUrl = `/api/invoices/file/${encodeURIComponent(previewFile)}`;
+            const isImage = /\.(png|jpe?g|webp)$/i.test(previewFile);
+            const isPdf = previewFile.toLowerCase().endsWith('.pdf');
+            const iframeSrc = isPdf ? `${fileUrl}#page=1&view=FitH` : fileUrl;
+            return (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Preview ${previewFile}`}
+                className="backdrop-fade-in fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+                onClick={() => setPreviewFile(null)}
+              >
+                <div
+                  className="drawer-slide-in flex h-full w-full max-w-2xl flex-col border-l border-[#E2E8F0] bg-white shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
+                        Invoice Preview
+                      </p>
+                      <p className="truncate font-mono text-xs font-semibold text-[#172033]">
+                        {previewFile}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <a
+                        href={fileUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] hover:text-[#172033]"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>Open</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewFile(null)}
+                        aria-label="Close invoice preview"
+                        className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#172033]"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    className={`min-h-0 flex-1 bg-[#F8FAFC] p-3 ${
+                      isImage ? 'overflow-auto' : 'overflow-hidden'
+                    }`}
                   >
-                    <ExternalLink className="h-3 w-3" />
-                    <span>Open</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewFile(null)}
-                    aria-label="Close invoice preview"
-                    className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#172033]"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                    {isImage ? (
+                      <img
+                        src={fileUrl}
+                        alt={previewFile}
+                        className="mx-auto max-h-full rounded border border-[#E2E8F0] object-contain"
+                      />
+                    ) : (
+                      <iframe
+                        key={iframeSrc}
+                        src={iframeSrc}
+                        title={previewFile}
+                        className="h-full w-full rounded border border-[#E2E8F0] bg-white"
+                      />
+                    )}
+                  </div>
                 </div>
               </div>
-              <div className="flex-1 overflow-auto bg-[#F8FAFC] p-3">
-                {isImage ? (
-                  <img
-                    src={fileUrl}
-                    alt={previewFile}
-                    className="mx-auto max-h-full rounded border border-[#E2E8F0] object-contain"
-                  />
-                ) : (
-                  <iframe
-                    src={fileUrl}
-                    title={previewFile}
-                    className="h-full min-h-[480px] w-full rounded border border-[#E2E8F0] bg-white"
-                  />
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+            );
+          })(),
+          document.body,
+        )}
     </div>
   );
 }
