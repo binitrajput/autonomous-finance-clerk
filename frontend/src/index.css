@@ -41,7 +41,7 @@
 @keyframes tabSlideFromRight {
   from {
     opacity: 0;
-    transform: translateX(14px);
+    transform: translateX(10px);
   }
   to {
     opacity: 1;
@@ -52,7 +52,7 @@
 @keyframes tabSlideFromLeft {
   from {
     opacity: 0;
-    transform: translateX(-14px);
+    transform: translateX(-10px);
   }
   to {
     opacity: 1;

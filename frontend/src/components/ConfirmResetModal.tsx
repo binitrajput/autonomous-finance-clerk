@@ -20,9 +20,9 @@ export function ConfirmResetModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="reset-dialog-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+      className="backdrop-fade-in fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
     >
-      <div className="w-full max-w-md rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
+      <div className="modal-pop-in w-full max-w-md rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
         <div className="flex items-start gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-[#DC2626]">
             <AlertTriangle className="h-5 w-5" />
