@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Cpu, RefreshCw, SlidersHorizontal, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Cpu, RefreshCw, ShieldCheck, SlidersHorizontal, Upload, X } from 'lucide-react';
 import type { HealthInfo } from '../types';
 
 interface SettingsModalProps {
@@ -18,6 +18,7 @@ interface SettingsModalProps {
   onChangeAgentMode: (mode: 'hybrid' | 'react') => void;
   onToggleTokenUsage: () => void;
   onUpdateAvatar: (avatarUrl: string | null) => Promise<void>;
+  onRazorpayUpdated?: (configured: boolean) => void;
   onClose: () => void;
   onRequestReset: () => void;
 }
@@ -38,11 +39,33 @@ export function SettingsModal({
   onChangeAgentMode,
   onToggleTokenUsage,
   onUpdateAvatar,
+  onRazorpayUpdated,
   onClose,
   onRequestReset,
 }: SettingsModalProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [savingAvatar, setSavingAvatar] = useState(false);
+  const [rzpKeyId, setRzpKeyId] = useState('');
+  const [rzpKeySecret, setRzpKeySecret] = useState('');
+  const [rzpConfigured, setRzpConfigured] = useState(false);
+  const [rzpUsingDefault, setRzpUsingDefault] = useState(false);
+  const [savingRzp, setSavingRzp] = useState(false);
+  const [rzpStatusMsg, setRzpStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setRzpStatusMsg(null);
+    setRzpKeySecret('');
+    fetch('/api/org/razorpay')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setRzpKeyId(data.key_id || '');
+        setRzpConfigured(Boolean(data.configured));
+        setRzpUsingDefault(Boolean(data.using_demo_default));
+      })
+      .catch(() => null);
+  }, [open]);
 
   if (!open) return null;
 
@@ -93,7 +116,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="modal-pop-in w-full max-w-md rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl"
+        className="modal-pop-in max-h-[88vh] w-full max-w-md overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] pb-3">
@@ -239,6 +262,118 @@ export function SettingsModal({
                   Reset Default
                 </button>
               )}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#E2E8F0] p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#16A34A]" />
+                <p className="font-semibold text-[#172033]">Razorpay Account</p>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  rzpConfigured
+                    ? 'bg-emerald-50 text-[#16A34A]'
+                    : 'bg-slate-100 text-[#64748B]'
+                }`}
+              >
+                {rzpUsingDefault ? 'Demo Default' : rzpConfigured ? 'Connected' : 'Not Connected'}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Connect your organization&apos;s Razorpay Key ID &amp; Secret for vendor payouts.
+            </p>
+            <div className="mt-2.5 space-y-2">
+              <input
+                type="text"
+                value={rzpKeyId}
+                onChange={(e) => setRzpKeyId(e.target.value)}
+                placeholder="Razorpay Key ID (e.g. rzp_test_...)"
+                className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
+              />
+              <input
+                type="password"
+                value={rzpKeySecret}
+                onChange={(e) => setRzpKeySecret(e.target.value)}
+                placeholder={
+                  rzpConfigured && !rzpUsingDefault
+                    ? 'Key Secret saved (leave blank to keep)'
+                    : 'Razorpay Key Secret'
+                }
+                className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
+              />
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingRzp || !rzpKeyId.trim()}
+                    onClick={async () => {
+                      setSavingRzp(true);
+                      setRzpStatusMsg(null);
+                      try {
+                        const res = await fetch('/api/org/razorpay', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            key_id: rzpKeyId.trim(),
+                            key_secret: rzpKeySecret.trim(),
+                          }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                          setRzpStatusMsg(data.detail || 'Could not save Razorpay keys.');
+                          return;
+                        }
+                        setRzpConfigured(Boolean(data.configured));
+                        setRzpUsingDefault(false);
+                        setRzpKeySecret('');
+                        setRzpStatusMsg('Razorpay keys saved.');
+                        onRazorpayUpdated?.(Boolean(data.configured));
+                      } finally {
+                        setSavingRzp(false);
+                      }
+                    }}
+                    className="rounded-lg bg-[#111827] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-[#1F2937] disabled:opacity-50"
+                  >
+                    {savingRzp ? 'Saving...' : 'Save Keys'}
+                  </button>
+                  {rzpConfigured && !rzpUsingDefault && (
+                    <button
+                      type="button"
+                      disabled={savingRzp}
+                      onClick={async () => {
+                        setSavingRzp(true);
+                        setRzpStatusMsg(null);
+                        try {
+                          const res = await fetch('/api/org/razorpay', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ key_id: '', key_secret: '' }),
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          if (res.ok) {
+                            setRzpKeyId('');
+                            setRzpKeySecret('');
+                            setRzpConfigured(Boolean(data.configured));
+                            setRzpUsingDefault(Boolean(isDemo && data.configured));
+                            setRzpStatusMsg('Razorpay keys removed.');
+                            onRazorpayUpdated?.(Boolean(data.configured));
+                          }
+                        } finally {
+                          setSavingRzp(false);
+                        }
+                      }}
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#64748B] hover:text-[#DC2626]"
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                </div>
+                {rzpStatusMsg && (
+                  <span className="text-[11px] text-[#64748B]">{rzpStatusMsg}</span>
+                )}
+              </div>
             </div>
           </div>
 

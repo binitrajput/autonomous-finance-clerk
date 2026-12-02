@@ -944,6 +944,9 @@ export function App() {
           }
         }}
         onToggleTokenUsage={toggleTokenUsage}
+        onRazorpayUpdated={(configured) =>
+          setHealth((prev) => (prev ? { ...prev, razorpay_configured: configured } : prev))
+        }
         onClose={() => setSettingsModalOpen(false)}
         isDemo={authUser?.mode === 'demo'}
         onRequestReset={() => setResetModalOpen(true)}

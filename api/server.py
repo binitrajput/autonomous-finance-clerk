@@ -225,8 +225,9 @@ def _safe_invoice_path(filename: str, org_id: int = 1) -> Path:
 
 
 @app.get("/api/health")
-def health() -> Dict[str, Any]:
+def health(request: Request) -> Dict[str, Any]:
     agent = AutonomousAgent()
+    org_id = _get_auth_context(request)["org_id"]
     return {
         "status": "ok",
         "model_name": config.MODEL_NAME,
@@ -235,9 +236,7 @@ def health() -> Dict[str, Any]:
         "has_api_key": agent._check_api_credentials(),
         "approval_threshold": config.APPROVAL_THRESHOLD,
         "google_client_id": os.getenv("GOOGLE_CLIENT_ID", "").strip() or None,
-        "razorpay_configured": bool(
-            os.getenv("RAZORPAY_KEY_ID", "").strip() and os.getenv("RAZORPAY_KEY_SECRET", "").strip()
-        ),
+        "razorpay_configured": _has_razorpay_keys(org_id),
     }
 
 
@@ -1789,15 +1788,108 @@ class RazorpayVerifyRequest(BaseModel):
     razorpay_signature: str
 
 
-def _razorpay_keys() -> tuple[str, str]:
-    key_id = os.getenv("RAZORPAY_KEY_ID", "").strip()
-    key_secret = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+class RazorpayConfigRequest(BaseModel):
+    key_id: str = ""
+    key_secret: str = ""
+
+
+def _ensure_org_razorpay_columns() -> None:
+    if "org_razorpay" in _SCHEMA_DONE:
+        return
+    conn = get_connection(config.DB_PATH)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(organizations)").fetchall()}
+        for col in ("razorpay_key_id", "razorpay_key_secret"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE organizations ADD COLUMN {col} TEXT")
+        conn.commit()
+        _SCHEMA_DONE.add("org_razorpay")
+    finally:
+        conn.close()
+
+
+def _get_org_razorpay_keys(org_id: int) -> tuple[str, str, bool]:
+    """Return (key_id, key_secret, from_org_db)."""
+    _ensure_org_razorpay_columns()
+    conn = get_connection(config.DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT razorpay_key_id, razorpay_key_secret FROM organizations WHERE id = ?",
+            (int(org_id),),
+        ).fetchone()
+        if row:
+            org_kid = (row["razorpay_key_id"] or "").strip()
+            org_sec = (row["razorpay_key_secret"] or "").strip()
+            if org_kid and org_sec:
+                return org_kid, org_sec, True
+    finally:
+        conn.close()
+    if int(org_id) == 1:
+        env_kid = os.getenv("RAZORPAY_KEY_ID", "").strip()
+        env_sec = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+        if env_kid and env_sec:
+            return env_kid, env_sec, False
+    return "", "", False
+
+
+def _has_razorpay_keys(org_id: int) -> bool:
+    kid, sec, _ = _get_org_razorpay_keys(org_id)
+    return bool(kid and sec)
+
+
+def _razorpay_keys(org_id: int = 1) -> tuple[str, str]:
+    key_id, key_secret, _ = _get_org_razorpay_keys(org_id)
     if not key_id or not key_secret:
         raise HTTPException(
             status_code=503,
-            detail="Razorpay is not configured (set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env).",
+            detail="Razorpay is not configured for this organization. Add your Key ID and Key Secret in System Settings.",
         )
     return key_id, key_secret
+
+
+@app.get("/api/org/razorpay")
+def get_org_razorpay(request: Request) -> Dict[str, Any]:
+    org_id = _get_auth_context(request)["org_id"]
+    key_id, key_secret, from_org = _get_org_razorpay_keys(org_id)
+    return {
+        "configured": bool(key_id and key_secret),
+        "key_id": key_id if from_org else "",
+        "using_demo_default": bool(int(org_id) == 1 and not from_org and key_id and key_secret),
+    }
+
+
+@app.post("/api/org/razorpay")
+def save_org_razorpay(req: RazorpayConfigRequest, request: Request) -> Dict[str, Any]:
+    _ensure_org_razorpay_columns()
+    org_id = _get_auth_context(request)["org_id"]
+    kid = req.key_id.strip()
+    sec = req.key_secret.strip()
+    conn = get_connection(config.DB_PATH)
+    try:
+        if not kid:
+            conn.execute(
+                "UPDATE organizations SET razorpay_key_id = NULL, razorpay_key_secret = NULL WHERE id = ?",
+                (int(org_id),),
+            )
+            conn.commit()
+            return {"ok": True, "configured": _has_razorpay_keys(org_id), "key_id": ""}
+        if not sec:
+            row = conn.execute(
+                "SELECT razorpay_key_secret FROM organizations WHERE id = ?",
+                (int(org_id),),
+            ).fetchone()
+            existing_sec = (row["razorpay_key_secret"] or "").strip() if row else ""
+            if not existing_sec:
+                raise HTTPException(status_code=400, detail="Razorpay Key Secret is required.")
+            sec = existing_sec
+        conn.execute(
+            "UPDATE organizations SET razorpay_key_id = ?, razorpay_key_secret = ? WHERE id = ?",
+            (kid, sec, int(org_id)),
+        )
+        conn.commit()
+        return {"ok": True, "configured": True, "key_id": kid}
+    finally:
+        conn.close()
 
 
 def _mark_ledger_paid_atomic(
@@ -1859,8 +1951,8 @@ def create_razorpay_order(
     ledger_id: int, request: Request, req: Optional[RazorpayOrderRequest] = None
 ) -> Dict[str, Any]:
     """Create a real Razorpay Order via /v1/orders before opening Checkout."""
-    key_id, key_secret = _razorpay_keys()
     org_id = _get_auth_context(request)["org_id"]
+    key_id, key_secret = _razorpay_keys(org_id)
     conn = get_connection(config.DB_PATH)
     try:
         row = conn.execute(
@@ -1914,7 +2006,8 @@ def verify_razorpay_payment(
     ledger_id: int, req: RazorpayVerifyRequest, request: Request
 ) -> Dict[str, Any]:
     """Verify Razorpay HMAC-SHA256 signature and atomically mark ledger paid."""
-    _, key_secret = _razorpay_keys()
+    org_id = _get_auth_context(request)["org_id"]
+    _, key_secret = _razorpay_keys(org_id)
     expected_sig = hmac.new(
         key_secret.encode("utf-8"),
         f"{req.razorpay_order_id}|{req.razorpay_payment_id}".encode("utf-8"),
@@ -1923,7 +2016,6 @@ def verify_razorpay_payment(
     if not hmac.compare_digest(expected_sig, req.razorpay_signature.strip()):
         raise HTTPException(status_code=400, detail="Invalid Razorpay payment signature (HMAC check failed).")
 
-    org_id = _get_auth_context(request)["org_id"]
     conn = get_connection(config.DB_PATH)
     try:
         return _mark_ledger_paid_atomic(
