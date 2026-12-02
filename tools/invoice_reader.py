@@ -47,37 +47,42 @@ def _extract_with_llm(text: Optional[str] = None, image_b64_list: Optional[List[
     else:
         content = f"{schema_prompt}\n\nINVOICE TEXT:\n{text or ''}"
 
-    try:
-        model = config.MODEL_NAME
-        if os.getenv("GROQ_API_KEY") and not model.startswith("groq/") and (
-            "gpt-oss" in model or "llama" in model or "qwen" in model
-        ):
-            model = f"groq/{model}"
-        resp = litellm.completion(
-            model=model,
-            messages=[{"role": "user", "content": content}],
-            temperature=0.0,
-            timeout=config.LLM_TIMEOUT_SECONDS,
-        )
-        raw = resp.choices[0].message.content or ""
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
-        parsed = json.loads(cleaned)
-        if not isinstance(parsed, dict):
+    for attempt in range(2):
+        try:
+            model = config.MODEL_NAME
+            if os.getenv("GROQ_API_KEY") and not model.startswith("groq/") and (
+                "gpt-oss" in model or "llama" in model or "qwen" in model
+            ):
+                model = f"groq/{model}"
+            resp = litellm.completion(
+                model=model,
+                messages=[{"role": "user", "content": content}],
+                temperature=0.0,
+                timeout=config.LLM_TIMEOUT_SECONDS,
+            )
+            raw = resp.choices[0].message.content or ""
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
+            parsed = json.loads(cleaned)
+            if not isinstance(parsed, dict):
+                return None
+            usage = getattr(resp, "usage", None)
+            if usage is not None:
+                p_tok = int((usage.get("prompt_tokens") if isinstance(usage, dict) else getattr(usage, "prompt_tokens", 0)) or 0)
+                c_tok = int((usage.get("completion_tokens") if isinstance(usage, dict) else getattr(usage, "completion_tokens", 0)) or 0)
+                t_tok = int((usage.get("total_tokens") if isinstance(usage, dict) else getattr(usage, "total_tokens", 0)) or (p_tok + c_tok))
+                parsed["_llm_usage"] = {
+                    "prompt_tokens": p_tok,
+                    "completion_tokens": c_tok,
+                    "total_tokens": t_tok,
+                    "llm_calls": 1,
+                }
+            return parsed
+        except Exception:
+            if attempt == 0:
+                import time
+                time.sleep(0.8)
+                continue
             return None
-        usage = getattr(resp, "usage", None)
-        if usage is not None:
-            p_tok = int((usage.get("prompt_tokens") if isinstance(usage, dict) else getattr(usage, "prompt_tokens", 0)) or 0)
-            c_tok = int((usage.get("completion_tokens") if isinstance(usage, dict) else getattr(usage, "completion_tokens", 0)) or 0)
-            t_tok = int((usage.get("total_tokens") if isinstance(usage, dict) else getattr(usage, "total_tokens", 0)) or (p_tok + c_tok))
-            parsed["_llm_usage"] = {
-                "prompt_tokens": p_tok,
-                "completion_tokens": c_tok,
-                "total_tokens": t_tok,
-                "llm_calls": 1,
-            }
-        return parsed
-    except Exception:
-        return None
 
 
 def _extract_pdf_text(path: Path) -> str:
@@ -168,14 +173,50 @@ def _parse_text_invoice(
                 val = val[1:-1].strip()
             extracted[key] = val
 
+    if not extracted.get("invoice_number"):
+        inv_fallback = re.search(r"\b(INV[-_][A-Z0-9-]{4,})\b", text, flags=re.IGNORECASE)
+        if inv_fallback:
+            extracted["invoice_number"] = inv_fallback.group(1).strip()
+
+    if not extracted.get("vendor_name"):
+        remit_match = re.search(
+            r"\b(?:remit\s*to|payable\s*to)\s*[:#-]\s*([^\n([]+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if remit_match:
+            extracted["vendor_name"] = remit_match.group(1).strip().rstrip(",.")
+    if not extracted.get("vendor_name"):
+        from_bill_match = re.search(
+            r"\bFROM\s+BILL\s+TO\s*\n([^\n]+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if from_bill_match:
+            line = from_bill_match.group(1).strip()
+            co_match = re.match(
+                r"^(.*?\b(?:Inc\.?|LLC|Ltd\.?|Pvt\.?\s*Ltd\.?|Corp\.?|Corporation|Limited|Solutions(?:\s*,\s*Inc\.?)?))\b",
+                line,
+                flags=re.IGNORECASE,
+            )
+            extracted["vendor_name"] = (co_match.group(1) if co_match else line).strip()
+    if not extracted.get("vendor_name"):
+        payable_match = re.search(
+            r"(?:checks\s+should\s+be\s+made\s+payable\s+to|authorized\s+signatory,\s*)\s*([A-Za-z0-9 &.,-]+?)(?:,|\n|$)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if payable_match:
+            extracted["vendor_name"] = payable_match.group(1).strip()
+
     amount_match = re.search(
-        r"\b(?:total\s*(?:due|amount)|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:(?:USD|INR|Rs\.?)\s*)?[\$\u20B9]\s*([\d,]+(?:\.\d{2})?)",
+        r"\b(?:total\s*(?:due|amount)|amount\s*due|grand\s*total|invoice\s*amount)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:(?:USD|INR|Rs\.?)\s*)?[\$\u20B9]\s*([\d,]+(?:\.\d{2})?)",
         text,
         flags=re.IGNORECASE,
     )
     if not amount_match:
         amount_match = re.search(
-            r"(?:^|\n)\s*(?:total\s*(?:due|amount)?|amount\s*due|grand\s*total)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:(?:USD|INR|Rs\.?)\s*)?[\$\u20B9]?\s*([\d,]+(?:\.\d{2})?)",
+            r"(?:^|\n)\s*(?:total\s*(?:due|amount)?|amount\s*due|grand\s*total|invoice\s*amount)\s*(?:\([A-Z]{3}\))?\s*[:#-]?\s*(?:(?:USD|INR|Rs\.?)\s*)?[\$\u20B9]?\s*([\d,]+(?:\.\d{2})?)",
             text,
             flags=re.IGNORECASE,
         )
