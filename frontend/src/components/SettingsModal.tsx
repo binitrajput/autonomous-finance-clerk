@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cpu, RefreshCw, ShieldCheck, SlidersHorizontal, Upload, X } from 'lucide-react';
+import { Cpu, Eye, EyeOff, RefreshCw, ShieldCheck, SlidersHorizontal, Upload, X } from 'lucide-react';
 import type { HealthInfo } from '../types';
 
 interface SettingsModalProps {
@@ -47,6 +47,7 @@ export function SettingsModal({
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [rzpKeyId, setRzpKeyId] = useState('');
   const [rzpKeySecret, setRzpKeySecret] = useState('');
+  const [showRzpSecret, setShowRzpSecret] = useState(false);
   const [rzpConfigured, setRzpConfigured] = useState(false);
   const [rzpUsingDefault, setRzpUsingDefault] = useState(false);
   const [savingRzp, setSavingRzp] = useState(false);
@@ -311,21 +312,31 @@ export function SettingsModal({
                 >
                   Razorpay Key Secret
                 </label>
-                <input
-                  id="razorpay-key-secret"
-                  name="razorpay_key_secret"
-                  type="password"
-                  autoComplete="new-password"
-                  data-lpignore="true"
-                  value={rzpKeySecret}
-                  onChange={(e) => setRzpKeySecret(e.target.value)}
-                  placeholder={
-                    rzpConfigured && !rzpUsingDefault
-                      ? 'Key Secret saved (leave blank to keep)'
-                      : 'Enter your Razorpay Key Secret'
-                  }
-                  className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
-                />
+                <div className="relative">
+                  <input
+                    id="razorpay-key-secret"
+                    name="razorpay_key_secret"
+                    type={showRzpSecret ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    value={rzpKeySecret}
+                    onChange={(e) => setRzpKeySecret(e.target.value)}
+                    placeholder={
+                      rzpConfigured && !rzpUsingDefault
+                        ? 'Key Secret saved (leave blank to keep)'
+                        : 'Enter your Razorpay Key Secret'
+                    }
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-2.5 pr-8 font-mono text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRzpSecret((v) => !v)}
+                    aria-label={showRzpSecret ? 'Hide Razorpay Key Secret' : 'Show Razorpay Key Secret'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#64748B] hover:text-[#172033]"
+                  >
+                    {showRzpSecret ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <div className="flex items-center gap-2">

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Building2,
+  Eye,
+  EyeOff,
   Info,
   Loader2,
   Lock,
@@ -31,6 +33,7 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
   const [orgName, setOrgName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [googleNotice, setGoogleNotice] = useState(false);
@@ -325,14 +328,22 @@ export function LoginView({ onEnterDemo, onAuthSuccess }: LoginViewProps) {
               <div className="relative">
                 <Lock className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#94A3B8]" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="At least 6 characters"
-                  className="w-full rounded-lg border border-[#E2E8F0] py-2 pl-8 pr-3 text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
+                  className="w-full rounded-lg border border-[#E2E8F0] py-2 pl-8 pr-8 text-xs text-[#172033] focus:border-[#111827] focus:outline-none"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#64748B] hover:text-[#172033]"
+                >
+                  {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
               </div>
             </div>
 
