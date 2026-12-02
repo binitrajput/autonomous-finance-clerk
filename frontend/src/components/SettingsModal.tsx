@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Cpu, Eye, EyeOff, RefreshCw, ShieldCheck, SlidersHorizontal, Upload, X } from 'lucide-react';
 import type { HealthInfo } from '../types';
@@ -316,9 +317,12 @@ export function SettingsModal({
                   <input
                     id="razorpay-key-secret"
                     name="razorpay_key_secret"
-                    type={showRzpSecret ? 'text' : 'password'}
-                    autoComplete="new-password"
+                    type="text"
+                    autoComplete="off"
                     data-lpignore="true"
+                    data-1p-ignore="true"
+                    spellCheck={false}
+                    style={!showRzpSecret ? ({ WebkitTextSecurity: 'disc' } as CSSProperties) : undefined}
                     value={rzpKeySecret}
                     onChange={(e) => setRzpKeySecret(e.target.value)}
                     placeholder={
