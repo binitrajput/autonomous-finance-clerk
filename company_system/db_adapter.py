@@ -3,6 +3,8 @@
 import os
 import re
 import sqlite3
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Iterable, Optional, Sequence
 from urllib.parse import quote, unquote
 
@@ -43,12 +45,23 @@ def _safe_pg_dsn(raw_url: str) -> str:
     return f"{scheme}://{user}:{encoded_pwd}@{hostpart}"
 
 
+def _normalize_pg_val(v: Any) -> Any:
+    if isinstance(v, datetime):
+        return v.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(v, date):
+        return v.isoformat()
+    if isinstance(v, Decimal):
+        return float(v)
+    return v
+
+
 class RowCompat(dict):
     """Dict-like row that also supports integer indexing like sqlite3.Row."""
 
     def __init__(self, mapping: dict):
-        super().__init__(mapping)
-        self._values = list(mapping.values())
+        cleaned = {k: _normalize_pg_val(v) for k, v in mapping.items()}
+        super().__init__(cleaned)
+        self._values = list(cleaned.values())
 
     def __getitem__(self, key: Any) -> Any:
         if isinstance(key, int):
