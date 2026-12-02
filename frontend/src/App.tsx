@@ -65,7 +65,7 @@ export function App() {
   const [erpSection, setErpSection] = useState<SectionKey>('purchase_orders');
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [invoices, setInvoices] = useState<InvoiceFile[]>([]);
-  const [selectedFile, setSelectedFile] = useState<string>('tcs_INV-2026-4410.pdf');
+  const [selectedFile, setSelectedFile] = useState<string>('zamp_ZMP-2026-1094.pdf');
   const [customTask, setCustomTask] = useState<string>('');
   const [threshold, setThreshold] = useState<number>(1000);
   const [autoApprove, setAutoApprove] = useState<boolean>(false);
